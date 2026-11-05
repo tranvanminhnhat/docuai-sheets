@@ -136,41 +136,57 @@ export default function Home() {
   };
 
   // 1-Click Load Sample Invoice
-  const handleLoadSample = async () => {
+  const handleLoadSample = async (sampleType = "vanguard") => {
     try {
       setExtractError(null);
       setSyncSuccess(false);
       setExtractedData(null);
 
-      const response = await fetch("/samples/invoice-hardware.svg");
-      const svgText = await response.text();
+      if (sampleType === "vanguard") {
+        const response = await fetch("/samples/invoice-vanguard.png");
+        const blob = await response.blob();
+        const reader = new FileReader();
+        reader.onload = () => {
+          setFile({
+            name: "invoice-vanguard-agency.png",
+            size: blob.size,
+            type: "image/png",
+          });
+          setFilePreview(reader.result);
+          setBase64Data(reader.result);
+          setMimeType("image/png");
+        };
+        reader.readAsDataURL(blob);
+      } else {
+        const response = await fetch("/samples/invoice-hardware.svg");
+        const svgText = await response.text();
 
-      // Convert SVG text to Blob URL and render to Canvas for a high-res PNG
-      const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
+        const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
 
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 800;
-        canvas.height = 1000;
-        const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 800;
+          canvas.height = 1000;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0);
 
-        const pngDataUrl = canvas.toDataURL("image/png");
-        setFile({
-          name: "invoice-dell-sample.png",
-          size: 142800,
-          type: "image/png",
-        });
-        setFilePreview(pngDataUrl);
-        setBase64Data(pngDataUrl);
-        setMimeType("image/png");
-        URL.revokeObjectURL(url);
-      };
-      img.src = url;
+          const pngDataUrl = canvas.toDataURL("image/png");
+          setFile({
+            name: "invoice-dell-sample.png",
+            size: 142800,
+            type: "image/png",
+          });
+          setFilePreview(pngDataUrl);
+          setBase64Data(pngDataUrl);
+          setMimeType("image/png");
+          URL.revokeObjectURL(url);
+        };
+        img.src = url;
+      }
     } catch (err) {
       console.error("Failed to load sample:", err);
       setExtractError("Could not load sample invoice.");
@@ -350,13 +366,20 @@ export default function Home() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start md:self-center">
+            <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
               <button
-                onClick={handleLoadSample}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium text-xs sm:text-sm bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-white shadow-lg shadow-indigo-500/25 transition-all transform active:scale-95 cursor-pointer"
+                onClick={() => handleLoadSample("vanguard")}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-medium text-xs sm:text-sm bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-white shadow-lg shadow-indigo-500/25 transition-all transform active:scale-95 cursor-pointer"
               >
                 <Zap className="h-4 w-4 text-amber-300" />
-                <span>1-Click Try Sample Invoice</span>
+                <span>Sample 1: AI Agency Invoice</span>
+              </button>
+              <button
+                onClick={() => handleLoadSample("dell")}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-medium text-xs sm:text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all transform active:scale-95 cursor-pointer"
+              >
+                <FileText className="h-4 w-4 text-cyan-400" />
+                <span>Sample 2: Dell Hardware</span>
               </button>
             </div>
           </div>
