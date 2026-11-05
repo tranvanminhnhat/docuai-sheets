@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" width="800" height="1000" style="background:#ffffff; font-family: 'Segoe UI', Arial, sans-serif;">
+  <!-- Header -->
+  <rect x="0" y="0" width="800" height="130" fill="#1e293b"/>
+  <text x="50" y="60" font-size="28" font-weight="bold" fill="#ffffff">DELL ENTERPRISE SOLUTIONS</text>
+  <text x="50" y="90" font-size="14" fill="#94a3b8">One Dell Way, Round Rock, TX 78682 USA</text>
+  <text x="750" y="65" font-size="26" font-weight="bold" fill="#38bdf8" text-anchor="end">INVOICE</text>
+  <text x="750" y="95" font-size="14" fill="#ffffff" text-anchor="end">#INV-2026-8891</text>
+
+  <!-- Info Section -->
+  <rect x="50" y="160" width="340" height="120" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="70" y="190" font-size="13" font-weight="bold" fill="#64748b">BILLED TO:</text>
+  <text x="70" y="215" font-size="16" font-weight="bold" fill="#0f172a">Acme Global Technologies Inc.</text>
+  <text x="70" y="240" font-size="14" fill="#475569">500 Howard Street, Suite 400</text>
+  <text x="70" y="260" font-size="14" fill="#475569">San Francisco, CA 94105</text>
+
+  <rect x="410" y="160" width="340" height="120" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="430" y="190" font-size="13" font-weight="bold" fill="#64748b">INVOICE DETAILS:</text>
+  <text x="430" y="215" font-size="14" fill="#0f172a"><tspan font-weight="bold">Date:</tspan> 2026-11-02</text>
+  <text x="430" y="240" font-size="14" fill="#0f172a"><tspan font-weight="bold">Payment Terms:</tspan> Net 30</text>
+  <text x="430" y="265" font-size="14" fill="#0f172a"><tspan font-weight="bold">Payment Method:</tspan> Corporate Credit Card</text>
+
+  <!-- Items Table Header -->
+  <rect x="50" y="320" width="700" height="40" fill="#0f172a" rx="4"/>
+  <text x="70" y="345" font-size="13" font-weight="bold" fill="#ffffff">DESCRIPTION</text>
+  <text x="480" y="345" font-size="13" font-weight="bold" fill="#ffffff" text-anchor="middle">QTY</text>
+  <text x="590" y="345" font-size="13" font-weight="bold" fill="#ffffff" text-anchor="end">UNIT PRICE</text>
+  <text x="730" y="345" font-size="13" font-weight="bold" fill="#ffffff" text-anchor="end">TOTAL</text>
+
+  <!-- Line Item 1 -->
+  <text x="70" y="395" font-size="14" font-weight="bold" fill="#1e293b">Dell PowerEdge R760 Rack Server</text>
+  <text x="70" y="415" font-size="12" fill="#64748b">Dual Intel Xeon Silver 4410Y, 64GB DDR5 RAM</text>
+  <text x="480" y="405" font-size="14" fill="#1e293b" text-anchor="middle">1</text>
+  <text x="590" y="405" font-size="14" fill="#1e293b" text-anchor="end">$1,850.00</text>
+  <text x="730" y="405" font-size="14" font-weight="bold" fill="#1e293b" text-anchor="end">$1,850.00</text>
+  <line x1="50" y1="435" x2="750" y2="435" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Line Item 2 -->
+  <text x="70" y="465" font-size="14" font-weight="bold" fill="#1e293b">Enterprise NVMe SSD 1.92TB Read Intensive</text>
+  <text x="70" y="485" font-size="12" fill="#64748b">PCIe Gen4 High Speed Solid State Drive</text>
+  <text x="480" y="475" font-size="14" fill="#1e293b" text-anchor="middle">2</text>
+  <text x="590" y="475" font-size="14" fill="#1e293b" text-anchor="end">$220.00</text>
+  <text x="730" y="475" font-size="14" font-weight="bold" fill="#1e293b" text-anchor="end">$440.00</text>
+  <line x1="50" y1="505" x2="750" y2="505" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Line Item 3 -->
+  <text x="70" y="535" font-size="14" font-weight="bold" fill="#1e293b">ProSupport Plus 3-Year Onsite Warranty</text>
+  <text x="70" y="555" font-size="12" fill="#64748b">24x7 Mission Critical Hardware Support</text>
+  <text x="480" y="545" font-size="14" fill="#1e293b" text-anchor="middle">1</text>
+  <text x="590" y="545" font-size="14" fill="#1e293b" text-anchor="end">$160.00</text>
+  <text x="730" y="545" font-size="14" font-weight="bold" fill="#1e293b" text-anchor="end">$160.00</text>
+  <line x1="50" y1="575" x2="750" y2="575" stroke="#cbd5e1" stroke-width="2"/>
+
+  <!-- Summary Box -->
+  <text x="550" y="615" font-size="14" fill="#64748b" text-anchor="end">Subtotal:</text>
+  <text x="730" y="615" font-size="14" font-weight="bold" fill="#1e293b" text-anchor="end">$2,450.00</text>
+
+  <text x="550" y="645" font-size="14" fill="#64748b" text-anchor="end">Sales Tax (8.25%):</text>
+  <text x="730" y="645" font-size="14" fill="#1e293b" text-anchor="end">$202.13</text>
+
+  <rect x="420" y="670" width="330" height="50" fill="#eff6ff" rx="6" stroke="#bfdbfe"/>
+  <text x="550" y="702" font-size="16" font-weight="bold" fill="#1e40af" text-anchor="end">Total Amount Due:</text>
+  <text x="730" y="702" font-size="20" font-weight="bold" fill="#1d4ed8" text-anchor="end">$2,652.13 USD</text>
+
+  <!-- Footer / Notes -->
+  <rect x="50" y="760" width="700" height="120" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="70" y="790" font-size="13" font-weight="bold" fill="#0f172a">Notes &amp; Payment Instructions:</text>
+  <text x="70" y="815" font-size="13" fill="#64748b">Thank you for your business. Wire transfer to Silicon Valley Bank, Routing #121000358.</text>
+  <text x="70" y="835" font-size="13" fill="#64748b">All hardware remains Dell property until paid in full.</text>
+
+  <text x="400" y="940" font-size="12" fill="#94a3b8" text-anchor="middle">Generated electronically by Dell Financial Services • Valid without signature</text>
+</svg>
