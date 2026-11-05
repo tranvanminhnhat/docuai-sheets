@@ -314,7 +314,7 @@ export default function Home() {
                   DocuAI
                 </span>
                 <span className="text-xs px-2 py-0.5 rounded-full font-mono font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  Gemini 2.5 + Sheets
+                  Gemini 3.8 + Sheets
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
@@ -361,7 +361,7 @@ export default function Home() {
               </h1>
               <p className="text-sm text-slate-300 max-w-2xl mt-1">
                 Eliminate manual data entry. Extract high-accuracy line items,
-                tax, invoice metadata with Gemini 2.5 Flash, and stream
+                tax, invoice metadata with Gemini 3.8 Flash, and stream
                 structured rows directly into client spreadsheets in 2 seconds.
               </p>
             </div>
