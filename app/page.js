@@ -19,6 +19,25 @@ import {
   ShieldCheck,
   Zap,
 } from "lucide-react";
+import {
+  addInvoiceItem,
+  deleteInvoiceItem,
+  recalculateInvoiceTotals,
+  toFiniteNumber,
+  updateInvoiceItem,
+} from "@/lib/invoice";
+
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+function isValidHttpUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 const APPS_SCRIPT_CODE = `function doPost(e) {
   try {
@@ -86,29 +105,33 @@ export default function Home() {
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
+  const [syncMessage, setSyncMessage] = useState("");
   const [syncError, setSyncError] = useState(null);
 
   // Settings Modal & Webhook
   const [showSettings, setShowSettings] = useState(false);
   const [customWebhookUrl, setCustomWebhookUrl] = useState("");
-  const [sheetViewUrl, setSheetViewUrl] = useState(
-    "https://docs.google.com/spreadsheets/d/1XexampleSheetUrl"
-  );
+  const [sheetViewUrl, setSheetViewUrl] = useState("");
   const [copiedCode, setCopiedCode] = useState(false);
 
   const fileInputRef = useRef(null);
+  const hasValidSheetViewUrl = isValidHttpUrl(sheetViewUrl);
 
   // Load custom webhook from localStorage on mount
   useEffect(() => {
     const saved = localStorage.getItem("docuai_webhook_url");
     if (saved) setCustomWebhookUrl(saved);
     const savedSheet = localStorage.getItem("docuai_sheet_view_url");
-    if (savedSheet) setSheetViewUrl(savedSheet);
+    if (savedSheet && !savedSheet.includes("1XexampleSheetUrl")) {
+      setSheetViewUrl(savedSheet);
+    }
   }, []);
 
   const handleSaveSettings = () => {
-    localStorage.setItem("docuai_webhook_url", customWebhookUrl);
-    localStorage.setItem("docuai_sheet_view_url", sheetViewUrl);
+    localStorage.setItem("docuai_webhook_url", customWebhookUrl.trim());
+    localStorage.setItem("docuai_sheet_view_url", sheetViewUrl.trim());
+    setCustomWebhookUrl((prev) => prev.trim());
+    setSheetViewUrl((prev) => prev.trim());
     setShowSettings(false);
   };
 
@@ -120,9 +143,23 @@ export default function Home() {
 
   // Convert SVG or uploaded file to base64
   const processUploadedFile = (uploadedFile) => {
-    setFile(uploadedFile);
     setExtractError(null);
+    setSyncError(null);
     setSyncSuccess(false);
+    setSyncMessage("");
+
+    if (uploadedFile.size > MAX_UPLOAD_BYTES) {
+      setFile(null);
+      setFilePreview(null);
+      setBase64Data(null);
+      setExtractedData(null);
+      setExtractError(
+        "File is larger than 4 MB. Please upload a smaller PDF or image."
+      );
+      return;
+    }
+
+    setFile(uploadedFile);
     setExtractedData(null);
 
     const reader = new FileReader();
@@ -139,7 +176,7 @@ export default function Home() {
   const handleLoadSample = async (sampleType = "vanguard") => {
     try {
       setExtractError(null);
-      setSyncSuccess(false);
+      clearSyncStatus();
       setExtractedData(null);
 
       if (sampleType === "vanguard") {
@@ -199,9 +236,11 @@ export default function Home() {
 
     setIsExtracting(true);
     setExtractError(null);
+    setSyncError(null);
     setSyncSuccess(false);
+    setSyncMessage("");
 
-    setExtractStep("Inspecting invoice layout with Gemini 2.5 Flash...");
+    setExtractStep("Inspecting invoice layout with Gemini Flash...");
     await new Promise((r) => setTimeout(r, 400));
 
     try {
@@ -240,6 +279,7 @@ export default function Home() {
     setIsSyncing(true);
     setSyncError(null);
     setSyncSuccess(false);
+    setSyncMessage("");
 
     try {
       const res = await fetch("/api/sync-sheet", {
@@ -247,7 +287,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           data: extractedData,
-          customWebhookUrl: customWebhookUrl || undefined,
+          customWebhookUrl: customWebhookUrl.trim() || undefined,
         }),
       });
 
@@ -257,6 +297,7 @@ export default function Home() {
       }
 
       setSyncSuccess(true);
+      setSyncMessage(json.message || "Row appended to Google Sheet successfully");
     } catch (err) {
       setSyncError(err.message);
     } finally {
@@ -264,39 +305,40 @@ export default function Home() {
     }
   };
 
-  // Line item manipulation helpers
+  // Line item and metadata manipulation helpers
+  const clearSyncStatus = () => {
+    setSyncSuccess(false);
+    setSyncMessage("");
+    setSyncError(null);
+  };
+
+  const handleUpdateMetadata = (field, value) => {
+    setExtractedData((prev) => (prev ? { ...prev, [field]: value } : prev));
+    clearSyncStatus();
+  };
+
+  const handleTaxChange = (value) => {
+    setExtractedData((prev) =>
+      prev ? recalculateInvoiceTotals({ ...prev, tax: value }) : prev
+    );
+    clearSyncStatus();
+  };
+
   const handleUpdateItem = (index, field, value) => {
-    const updated = { ...extractedData };
-    const items = [...updated.items];
-    items[index] = { ...items[index], [field]: value };
-
-    // Auto-recalc total if quantity or unitPrice changed
-    if (field === "quantity" || field === "unitPrice") {
-      const q = parseFloat(items[index].quantity) || 0;
-      const p = parseFloat(items[index].unitPrice) || 0;
-      items[index].total = Math.round(q * p * 100) / 100;
-    }
-
-    updated.items = items;
-    setExtractedData(updated);
+    setExtractedData((prev) =>
+      prev ? updateInvoiceItem(prev, index, field, value) : prev
+    );
+    clearSyncStatus();
   };
 
   const handleDeleteItem = (index) => {
-    const updated = { ...extractedData };
-    updated.items = updated.items.filter((_, i) => i !== index);
-    setExtractedData(updated);
+    setExtractedData((prev) => (prev ? deleteInvoiceItem(prev, index) : prev));
+    clearSyncStatus();
   };
 
   const handleAddItem = () => {
-    const updated = { ...extractedData };
-    if (!updated.items) updated.items = [];
-    updated.items.push({
-      description: "New Item",
-      quantity: 1,
-      unitPrice: 0,
-      total: 0,
-    });
-    setExtractedData(updated);
+    setExtractedData((prev) => (prev ? addInvoiceItem(prev) : prev));
+    clearSyncStatus();
   };
 
   return (
@@ -314,7 +356,7 @@ export default function Home() {
                   DocuAI
                 </span>
                 <span className="text-xs px-2 py-0.5 rounded-full font-mono font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  Gemini 3.8 + Sheets
+                  Gemini Flash + Sheets
                 </span>
               </div>
               <p className="text-xs text-slate-400 hidden sm:block">
@@ -324,7 +366,7 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {sheetViewUrl && (
+            {hasValidSheetViewUrl && (
               <a
                 href={sheetViewUrl}
                 target="_blank"
@@ -361,7 +403,7 @@ export default function Home() {
               </h1>
               <p className="text-sm text-slate-300 max-w-2xl mt-1">
                 Eliminate manual data entry. Extract high-accuracy line items,
-                tax, invoice metadata with Gemini 3.8 Flash, and stream
+                tax, invoice metadata with Gemini Flash, and stream
                 structured rows directly into client spreadsheets in 2 seconds.
               </p>
             </div>
@@ -401,7 +443,10 @@ export default function Home() {
                       setFile(null);
                       setFilePreview(null);
                       setBase64Data(null);
+                      setMimeType(null);
                       setExtractedData(null);
+                      setExtractError(null);
+                      clearSyncStatus();
                     }}
                     className="text-xs text-slate-400 hover:text-rose-400 transition-colors"
                   >
@@ -429,7 +474,7 @@ export default function Home() {
                     Drag & drop invoice or receipt here
                   </p>
                   <p className="text-xs text-slate-500 mb-4">
-                    Supports JPG, PNG, WEBP, or PDF
+                    Supports JPG, PNG, WEBP, or PDF (max 4 MB)
                   </p>
                   <button
                     type="button"
@@ -452,11 +497,19 @@ export default function Home() {
               ) : (
                 <div className="flex flex-col gap-3">
                   <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-[380px] flex items-center justify-center p-2">
-                    <img
-                      src={filePreview}
-                      alt="Uploaded Invoice"
-                      className="max-h-[360px] w-auto object-contain rounded shadow"
-                    />
+                    {mimeType === "application/pdf" ? (
+                      <iframe
+                        src={filePreview}
+                        title="Uploaded PDF Invoice"
+                        className="w-full h-[360px] rounded bg-white"
+                      />
+                    ) : (
+                      <img
+                        src={filePreview}
+                        alt="Uploaded Invoice"
+                        className="max-h-[360px] w-auto object-contain rounded shadow"
+                      />
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-slate-400 px-1">
@@ -484,7 +537,7 @@ export default function Home() {
                     ) : (
                       <>
                         <Sparkles className="h-4 w-4 text-amber-300" />
-                        <span>Extract Data with Gemini 2.5</span>
+                        <span>Extract Data with Gemini</span>
                       </>
                     )}
                   </button>
@@ -518,7 +571,7 @@ export default function Home() {
                 Ready Pipeline
               </span>
               <p>
-                Uses Gemini 2.5 Flash native structured JSON schema mode,
+                Uses Gemini Flash native structured JSON schema mode,
                 guaranteeing 100% type safety and eliminating regex parsing
                 errors.
               </p>
@@ -578,10 +631,7 @@ export default function Home() {
                           type="text"
                           value={extractedData.vendorName || ""}
                           onChange={(e) =>
-                            setExtractedData({
-                              ...extractedData,
-                              vendorName: e.target.value,
-                            })
+                            handleUpdateMetadata("vendorName", e.target.value)
                           }
                           className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
                         />
@@ -595,10 +645,7 @@ export default function Home() {
                           type="text"
                           value={extractedData.invoiceNumber || ""}
                           onChange={(e) =>
-                            setExtractedData({
-                              ...extractedData,
-                              invoiceNumber: e.target.value,
-                            })
+                            handleUpdateMetadata("invoiceNumber", e.target.value)
                           }
                           className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
                         />
@@ -612,10 +659,7 @@ export default function Home() {
                           type="text"
                           value={extractedData.invoiceDate || ""}
                           onChange={(e) =>
-                            setExtractedData({
-                              ...extractedData,
-                              invoiceDate: e.target.value,
-                            })
+                            handleUpdateMetadata("invoiceDate", e.target.value)
                           }
                           className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
                         />
@@ -627,12 +671,10 @@ export default function Home() {
                         </label>
                         <input
                           type="text"
-                          value={extractedData.paymentMethod || "Credit Card"}
+                          value={extractedData.paymentMethod ?? ""}
+                          placeholder="Credit Card"
                           onChange={(e) =>
-                            setExtractedData({
-                              ...extractedData,
-                              paymentMethod: e.target.value,
-                            })
+                            handleUpdateMetadata("paymentMethod", e.target.value)
                           }
                           className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
                         />
@@ -720,20 +762,24 @@ export default function Home() {
                     </div>
 
                     {/* Financial Totals Row */}
-                    <div className="flex flex-wrap items-center justify-between bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-xs">
-                      <div className="flex gap-4 text-slate-400">
+                    <div className="flex flex-wrap items-center justify-between bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-xs gap-3">
+                      <div className="flex flex-wrap items-center gap-4 text-slate-400">
                         <div>
                           Subtotal:{" "}
                           <span className="text-slate-200 font-semibold">
-                            ${extractedData.subtotal ?? "0.00"}
+                            ${toFiniteNumber(extractedData.subtotal, 0).toFixed(2)}
                           </span>
                         </div>
-                        <div>
-                          Tax:{" "}
-                          <span className="text-slate-200 font-semibold">
-                            ${extractedData.tax ?? "0.00"}
-                          </span>
-                        </div>
+                        <label className="flex items-center gap-1.5">
+                          <span>Tax: $</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={extractedData.tax ?? 0}
+                            onChange={(e) => handleTaxChange(e.target.value)}
+                            className="w-20 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-slate-200 font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                        </label>
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -742,7 +788,7 @@ export default function Home() {
                         </span>
                         <span className="text-base font-bold text-emerald-400">
                           {extractedData.currency || "$"}
-                          {parseFloat(extractedData.totalAmount || 0).toFixed(2)}
+                          {toFiniteNumber(extractedData.totalAmount, 0).toFixed(2)}
                         </span>
                       </div>
                     </div>
@@ -777,11 +823,13 @@ export default function Home() {
                       <div className="flex items-center gap-2">
                         <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                         <span>
-                          <strong>Row appended successfully!</strong> The Google
-                          Sheet has been updated in real-time.
+                          <strong>
+                            {syncMessage || "Row appended successfully!"}
+                          </strong>{" "}
+                          The Google Sheet has been updated in real-time.
                         </span>
                       </div>
-                      {sheetViewUrl && (
+                      {hasValidSheetViewUrl && (
                         <a
                           href={sheetViewUrl}
                           target="_blank"
@@ -842,7 +890,7 @@ export default function Home() {
                 STEP 02
               </div>
               <h4 className="text-sm font-semibold text-white">
-                Gemini 2.5 Flash Extraction
+                Gemini Flash Extraction
               </h4>
               <p className="text-xs text-slate-400 leading-relaxed">
                 Executes sub-2-second OCR and schema validation using structured

@@ -116,40 +116,76 @@ async function generateInvoiceData(ai, cleanBase64, mimeType) {
   );
 }
 
+const ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+]);
+
+const MAX_BASE64_LENGTH = 6_000_000;
+
 export async function POST(request) {
   try {
-    const { imageBase64, mimeType } = await request.json();
+    const body = await request.json();
+    const { imageBase64, mimeType } = body || {};
 
-    if (!imageBase64) {
+    if (typeof imageBase64 !== "string" || !imageBase64.trim()) {
       return NextResponse.json(
-        { error: "Image data is required" },
+        { error: "Document data is required" },
         { status: 400 }
+      );
+    }
+
+    const resolvedMimeType = mimeType || "image/jpeg";
+    if (!ALLOWED_MIME_TYPES.has(resolvedMimeType)) {
+      return NextResponse.json(
+        {
+          error:
+            "Unsupported file type. Please upload JPG, PNG, WEBP, GIF, or PDF.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const cleanBase64 = imageBase64.includes(",")
+      ? imageBase64.split(",")[1]
+      : imageBase64;
+
+    if (!cleanBase64 || cleanBase64.length > MAX_BASE64_LENGTH) {
+      return NextResponse.json(
+        {
+          error:
+            "Document is too large. Please upload a file under 4 MB.",
+        },
+        { status: 413 }
       );
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
-        { error: "GEMINI_API_KEY is not configured in server environment" },
+        { error: "Server configuration error: Gemini API key is not set." },
         { status: 500 }
       );
     }
 
     const ai = new GoogleGenAI({ apiKey });
 
-    const cleanBase64 = imageBase64.includes(",")
-      ? imageBase64.split(",")[1]
-      : imageBase64;
-
-    const parsedData = await generateInvoiceData(ai, cleanBase64, mimeType);
+    const parsedData = await generateInvoiceData(
+      ai,
+      cleanBase64,
+      resolvedMimeType
+    );
     return NextResponse.json({ success: true, data: parsedData });
   } catch (error) {
     console.error("Gemini Extraction Error:", error);
     return NextResponse.json(
       {
         error:
-          error?.message ||
-          "Failed to extract invoice data. Check your Gemini API configuration.",
+          "Failed to extract invoice data. Please verify the file and try again.",
       },
       { status: 500 }
     );
