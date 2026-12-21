@@ -1,0 +1,57 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - banner [ref=e3]:
+      - generic [ref=e4]:
+        - generic [ref=e10]:
+          - generic [ref=e11]:
+            - generic [ref=e12]: DocuAI
+            - generic [ref=e13]: Gemini 3.8 + Sheets
+          - paragraph [ref=e14]: AI Document Intelligence & Autonomous Workflow Pipeline
+        - generic [ref=e15]:
+          - link "Live Google Sheet" [ref=e16] [cursor=pointer]:
+            - /url: https://docs.google.com/spreadsheets/d/1XexampleSheetUrl
+          - button "Integration Setup" [ref=e22]
+    - main [ref=e27]:
+      - generic [ref=e29]:
+        - generic [ref=e30]:
+          - generic [ref=e31]: Client Showcase Demo
+          - heading "Automated Invoice & Receipt Parsing to Google Sheets" [level=1] [ref=e35]
+          - paragraph [ref=e36]: Eliminate manual data entry. Extract high-accuracy line items, tax, invoice metadata with Gemini 3.8 Flash, and stream structured rows directly into client spreadsheets in 2 seconds.
+        - generic [ref=e37]:
+          - 'button "Sample 1: AI Agency Invoice" [ref=e38] [cursor=pointer]'
+          - 'button "Sample 2: Dell Hardware" [ref=e42] [cursor=pointer]'
+      - generic [ref=e47]:
+        - generic [ref=e48]:
+          - generic [ref=e49]:
+            - heading "1. Source Document" [level=2] [ref=e51]
+            - generic [ref=e55] [cursor=pointer]:
+              - paragraph [ref=e60]: Drag & drop invoice or receipt here
+              - paragraph [ref=e61]: Supports JPG, PNG, WEBP, or PDF
+              - button "Browse Files" [ref=e62]
+          - generic [ref=e63]:
+            - generic [ref=e64]: Enterprise Ready Pipeline
+            - paragraph [ref=e68]: Uses Gemini 2.5 Flash native structured JSON schema mode, guaranteeing 100% type safety and eliminating regex parsing errors.
+        - generic [ref=e71]:
+          - heading "2. Structured Intelligence & Google Sheets Sync" [level=2] [ref=e74]
+          - generic [ref=e75]:
+            - heading "No Data Extracted Yet" [level=3] [ref=e80]
+            - paragraph [ref=e81]: Load the sample invoice or upload your own file on the left, then click "Extract Data with Gemini" to see real-time structured outputs.
+      - generic [ref=e82]:
+        - 'heading "Under The Hood: 3-Step Serverless Architecture" [level=3] [ref=e83]'
+        - generic [ref=e86]:
+          - generic [ref=e87]:
+            - generic [ref=e88]: STEP 01
+            - heading "Multimodal Ingestion" [level=4] [ref=e89]
+            - paragraph [ref=e90]: Accepts raw PDFs, PNGs, and scanned mobile photos. Preprocessed in-memory with zero local file persistence for full privacy.
+          - generic [ref=e91]:
+            - generic [ref=e92]: STEP 02
+            - heading "Gemini 2.5 Flash Extraction" [level=4] [ref=e93]
+            - paragraph [ref=e94]: Executes sub-2-second OCR and schema validation using structured JSON output mode. Accurately extracts line items, tax, and currency.
+          - generic [ref=e95]:
+            - generic [ref=e96]: STEP 03
+            - heading "Serverless Webhook Sync" [level=4] [ref=e97]
+            - paragraph [ref=e98]: Next.js server-side proxy pushes payload directly to Google Apps Script Web App, bypassing browser CORS and formatting the target spreadsheet instantly.
+    - contentinfo [ref=e99]:
+      - paragraph [ref=e100]: DocuAI Portfolio Demo • Created by Nick T. for Upwork Enterprise & Automation Clients
+  - button "Open Next.js Dev Tools" [ref=e106] [cursor=pointer]
+  - alert [ref=e110]

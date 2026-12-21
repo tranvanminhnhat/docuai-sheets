@@ -1,28 +1,29 @@
 import { NextResponse } from "next/server";
-
-const WEBHOOK_TIMEOUT_MS = 15000;
-
-/**
- * Validates that a user-supplied webhook URL targets an HTTPS Google Apps Script Web App.
- */
-export function isAllowedAppsScriptUrl(rawUrl) {
-  if (typeof rawUrl !== "string" || !rawUrl.trim()) return false;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    return (
-      parsed.protocol === "https:" &&
-      parsed.hostname === "script.google.com" &&
-      parsed.pathname.startsWith("/macros/s/")
-    );
-  } catch {
-    return false;
-  }
-}
+import { getAuthenticatedUser } from "@/lib/supabase/server";
+import {
+  appendInvoiceRow,
+  decryptGoogleRefreshToken,
+  refreshGoogleAccessToken,
+} from "@/lib/google-sheets";
 
 export async function POST(request) {
   try {
+    const { configured, user, supabase } = await getAuthenticatedUser();
+    if (!configured) {
+      return NextResponse.json(
+        { error: "Authentication is not configured on this server." },
+        { status: 503 }
+      );
+    }
+    if (!user) {
+      return NextResponse.json(
+        { error: "Please sign in to continue." },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
-    const { data, customWebhookUrl } = body || {};
+    const { data, invoiceId } = body || {};
 
     if (!data || typeof data !== "object" || Array.isArray(data)) {
       return NextResponse.json(
@@ -31,86 +32,64 @@ export async function POST(request) {
       );
     }
 
-    const trimmedCustomUrl =
-      typeof customWebhookUrl === "string" ? customWebhookUrl.trim() : "";
+    if (typeof invoiceId !== "string" || !/^[0-9a-f-]{36}$/i.test(invoiceId)) {
+      return NextResponse.json(
+        { error: "A valid account-owned invoice ID is required." },
+        { status: 400 }
+      );
+    }
 
-    if (trimmedCustomUrl && !isAllowedAppsScriptUrl(trimmedCustomUrl)) {
+    const { data: settings, error: settingsError } = await supabase
+      .from("user_settings")
+      .select("google_refresh_token_encrypted, google_spreadsheet_id")
+      .eq("user_id", user.id)
+      .maybeSingle();
+
+    if (settingsError) throw settingsError;
+    if (!settings?.google_spreadsheet_id || !settings?.google_refresh_token_encrypted) {
       return NextResponse.json(
         {
-          error:
-            "Invalid Webhook URL. Please provide an HTTPS Google Apps Script Web App URL (https://script.google.com/macros/s/...).",
+          error: "Connect Google Sheets in Integration Setup before exporting.",
         },
         { status: 400 }
       );
     }
 
-    const webhookUrl = trimmedCustomUrl || process.env.GOOGLE_SHEET_WEBHOOK_URL;
+    const { data: invoice, error: invoiceError } = await supabase
+      .from("invoices")
+      .update({ data, updated_at: new Date().toISOString() })
+      .eq("id", invoiceId)
+      .eq("user_id", user.id)
+      .select("id")
+      .maybeSingle();
 
-    if (!webhookUrl) {
+    if (invoiceError) throw invoiceError;
+    if (!invoice) {
       return NextResponse.json(
-        {
-          error:
-            "Google Sheet Webhook URL is not configured. Please provide a webhook URL in Integration Setup or server environment.",
-        },
-        { status: 400 }
+        { error: "Invoice not found in your account." },
+        { status: 404 }
       );
     }
 
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(data),
-      redirect: "follow",
-      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+    const refreshToken = decryptGoogleRefreshToken(settings.google_refresh_token_encrypted);
+    const accessToken = await refreshGoogleAccessToken(refreshToken);
+    await appendInvoiceRow({
+      accessToken,
+      spreadsheetId: settings.google_spreadsheet_id,
+      data,
     });
 
-    const responseText = await response.text();
-    let parsed = null;
-    try {
-      parsed = responseText ? JSON.parse(responseText) : null;
-    } catch {
-      parsed = null;
-    }
+    const { error: exportError } = await supabase
+      .from("invoices")
+      .update({ status: "exported", updated_at: new Date().toISOString() })
+      .eq("id", invoiceId)
+      .eq("user_id", user.id);
 
-    if (!response.ok) {
-      console.error(
-        "Google Sheets Webhook HTTP Error:",
-        response.status,
-        responseText.slice(0, 300)
-      );
+    if (exportError) {
+      console.error("Update invoice export status failed:", exportError);
       return NextResponse.json(
-        {
-          error:
-            "Google Sheet webhook returned an error response. Verify your Web App deployment URL and permissions.",
-        },
-        { status: 502 }
-      );
-    }
-
-    if (!parsed) {
-      console.error(
-        "Google Sheets Webhook Non-JSON Response:",
-        responseText.slice(0, 300)
-      );
-      return NextResponse.json(
-        {
-          error:
-            "Google Sheet webhook did not return valid JSON. Ensure Apps Script is deployed as a Web App with access set to Anyone.",
-        },
-        { status: 502 }
-      );
-    }
-
-    if (parsed.status !== "success") {
-      console.error("Google Sheets Apps Script Error:", parsed.message || parsed);
-      return NextResponse.json(
-        {
-          error:
-            "Google Sheet webhook failed to append the row. Please verify your Apps Script deployment.",
-        },
-        { status: 502 }
+        { error: "The row was sent to Google Sheets, but the account history status could not be updated." },
+        { status: 500 }
       );
     }
 
@@ -123,7 +102,9 @@ export async function POST(request) {
     return NextResponse.json(
       {
         error:
-          "Failed to sync to Google Sheet. Please verify your webhook configuration and try again.",
+          error.message?.startsWith("Google authorization expired") || error.message?.startsWith("Could not refresh Google authorization") || error.message?.startsWith("Google Sheets could not complete")
+            ? error.message
+            : "Failed to export to Google Sheets. Reconnect Google Sheets and try again.",
       },
       { status: 500 }
     );

@@ -11,7 +11,7 @@
 ## ⚡ Key Highlights
 
 - **Native Multimodal OCR & Schema Enforcement**: Uses `@google/genai` with strict JSON schema definitions to ensure 100% type safety on vendor names, invoice dates, line items (quantity, unit price, totals), subtotal, tax, and total amounts.
-- **Real-Time Spreadsheets Integration**: Serverless proxy architecture that pushes structured payloads directly to Google Sheets via Google Apps Script Webhook — no heavy Google Cloud OAuth or service account setup required.
+- **One-Click Google Sheets Integration**: Per-user Google OAuth connection creates a private spreadsheet on first connect, then appends each export using the native Sheets API.
 - **Interactive Correction & Verification UI**: Clients can review, edit quantities/prices, add custom line items, or delete entries before committing to the live sheet.
 - **Zero Cost & Infinite Scalability**: Runs 100% free on Vercel Hobby tier and Google AI Studio Free Tier (15 requests/minute).
 
@@ -39,16 +39,16 @@
                        │
                        ▼
 ┌──────────────────────────────────────────────┐
-│ Route: /api/sync-sheet (Serverless Proxy)    │
-│  - Payload Validation & CORS Bypass          │
-│  - HTTP POST with redirect: "follow"         │
+│ Route: /api/sync-sheet (Serverless Function) │
+│  - Per-user encrypted OAuth refresh token    │
+│  - Native Sheets API row append              │
 └──────────────────────┬───────────────────────┘
                        │
                        ▼
 ┌──────────────────────────────────────────────┐
-│ Google Sheets via Apps Script Web App        │
-│  - Auto-Creates & Formats Headers on 1st Run │
-│  - Appends Timestamped Financial Rows        │
+│ Google Sheets API                           │
+│  - Creates private spreadsheet on connect   │
+│  - Appends timestamped invoice rows          │
 └──────────────────────────────────────────────┘
 ```
 
@@ -70,63 +70,36 @@ cp .env.example .env.local
 ```
 Add your credentials:
 - `GEMINI_API_KEY`: Get your free key at [Google AI Studio](https://aistudio.google.com/apikey).
-- `GOOGLE_SHEET_WEBHOOK_URL`: Your deployed Google Apps Script Web App URL.
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: From your Supabase project's API settings. These are the public project URL and publishable key; never put a Supabase secret/service-role key in the browser or a `NEXT_PUBLIC_` variable.
 
-### 3. Deploy the Google Apps Script Webhook (2 Minutes)
-1. Open a new [Google Sheet](https://sheets.new).
-2. Go to **Extensions > Apps Script**.
-3. Replace the code with the following snippet:
-```javascript
-function doPost(e) {
-  try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow([
-        "Timestamp", "Vendor Name", "Invoice Number", "Invoice Date", 
-        "Total Amount", "Currency", "Tax", "Subtotal", "Payment Method", 
-        "Item Count", "Items Breakdown"
-      ]);
-      sheet.getRange(1, 1, 1, 11).setFontWeight("bold").setBackground("#f1f5f9");
-    }
-    var data = JSON.parse(e.postData.contents);
-    var itemsSummary = "";
-    if (data.items && Array.isArray(data.items)) {
-      itemsSummary = data.items.map(function(item) {
-        return (item.description || "") + " (x" + (item.quantity || 1) + " = " + (item.total || 0) + ")";
-      }).join("; ");
-    }
-    sheet.appendRow([
-      new Date().toISOString(),
-      data.vendorName || "N/A",
-      data.invoiceNumber || "N/A",
-      data.invoiceDate || "N/A",
-      data.totalAmount || 0,
-      data.currency || "USD",
-      data.tax || 0,
-      data.subtotal || 0,
-      data.paymentMethod || "N/A",
-      data.items ? data.items.length : 0,
-      itemsSummary
-    ]);
-    return ContentService.createTextOutput(JSON.stringify({ status: "success" }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}
-```
-4. Click **Deploy > New deployment**.
-5. Select **Web app**:
-   - **Execute as**: Me
-   - **Who has access**: Anyone
-6. Copy the Web app URL and paste it into `.env.local` or directly into the web UI's **Integration Setup** modal.
+### 3. Configure Supabase Login
+1. Create a project at [Supabase](https://supabase.com/dashboard) and add the project URL and publishable key to `.env.local`.
+2. In **Authentication > URL Configuration**, set the local site URL to `http://localhost:3000` and add `http://localhost:3000/auth/callback` to the redirect URLs. Add your production domain and `https://YOUR_DOMAIN/auth/callback` before deployment.
+3. Email/password registration is enabled in the DocuAI sign-in screen. Configure email confirmation and SMTP under **Authentication** as appropriate for your deployment.
+4. Google sign-in is also available. Enable the Google provider under **Authentication > Providers > Google**, add the Google OAuth client credentials there, and add the Supabase callback URL shown by Supabase to the Google OAuth client's authorized redirect URIs.
+5. Restart the Next.js server after updating `.env.local`, then open `/login` to create an account or sign in.
 
-### 4. Run Development Server
+### 4. Enable account-owned data
+1. In Supabase, open **SQL Editor** and run the migration in `supabase/migrations/202612210001_user_owned_data.sql`.
+2. The migration creates `user_settings` and `invoices`, enables row-level security, and restricts every row to its owning authenticated user (`user_id = auth.uid()`).
+3. Then run `supabase/migrations/202612210002_google_sheets_oauth.sql` to add per-account Google connection fields.
+4. Extracted invoice fields and each Google spreadsheet connection are saved to their own account. Raw uploaded image/PDF files are not stored by this app; they remain in browser memory during the current session.
+
+### 5. Configure Google Sheets (one-time project setup)
+1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **Google Sheets API**.
+2. Configure the OAuth consent screen and add your account as a test user while the app is in testing mode.
+3. Create an OAuth client ID with application type **Web application**. Add `http://localhost:3000/api/google/callback` as an authorized redirect URI for local development; add your production callback URL too.
+4. Put the client ID, client secret, and redirect URI in `.env.local` as `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GOOGLE_REDIRECT_URI`.
+5. Generate a random 32-byte encryption key using the command in `.env.example` and store it as `GOOGLE_TOKEN_ENCRYPTION_KEY`. Keep this secret stable and backed up; losing it requires every user to reconnect Google.
+6. Restart the app. Each DocuAI user clicks **Integration Setup → Create my Google Sheet** once and approves access. DocuAI creates a private spreadsheet with an `Invoices` tab and headers; subsequent exports append rows automatically. No Apps Script or manual sheet URL is needed.
+
+### 6. Run Development Server
 ```bash
 npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000) to view the application.
+
+Run the browser checks with `npm run test:e2e`. The login-screen and unauthenticated API checks run without credentials. To run the full invoice workflow, provide `E2E_USER_EMAIL` and `E2E_USER_PASSWORD` for a dedicated Supabase test account.
 
 ---
 
@@ -145,7 +118,12 @@ git push -u origin main
 3. Import your `docuai-sheets` repository.
 4. Add Environment Variables:
    - `GEMINI_API_KEY`
-   - `GOOGLE_SHEET_WEBHOOK_URL`
+  - `NEXT_PUBLIC_SUPABASE_URL`
+  - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+  - `GOOGLE_CLIENT_ID`
+  - `GOOGLE_CLIENT_SECRET`
+  - `GOOGLE_REDIRECT_URI` (your production `/api/google/callback` URL)
+  - `GOOGLE_TOKEN_ENCRYPTION_KEY`
 5. Click **Deploy**. Your app is live with a free SSL domain!
 
 ---

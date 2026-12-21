@@ -13,12 +13,13 @@ import {
   FileText,
   Trash2,
   Plus,
-  Copy,
-  Check,
   ArrowRight,
   ShieldCheck,
   Zap,
+  LogOut,
+  History,
 } from "lucide-react";
+import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
   addInvoiceItem,
   deleteInvoiceItem,
@@ -33,63 +34,15 @@ function isValidHttpUrl(value) {
   if (typeof value !== "string" || !value.trim()) return false;
   try {
     const parsed = new URL(value.trim());
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    return (
+      parsed.protocol === "https:" &&
+      parsed.hostname === "docs.google.com" &&
+      parsed.pathname.startsWith("/spreadsheets/")
+    );
   } catch {
     return false;
   }
 }
-
-const APPS_SCRIPT_CODE = `function doPost(e) {
-  try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
-    
-    // Auto-create headers if empty
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow([
-        "Timestamp",
-        "Vendor Name",
-        "Invoice Number",
-        "Invoice Date",
-        "Total Amount",
-        "Currency",
-        "Tax",
-        "Subtotal",
-        "Payment Method",
-        "Item Count",
-        "Items Breakdown"
-      ]);
-      sheet.getRange(1, 1, 1, 11).setFontWeight("bold").setBackground("#f1f5f9");
-    }
-    
-    var data = JSON.parse(e.postData.contents);
-    var itemsSummary = "";
-    if (data.items && Array.isArray(data.items)) {
-      itemsSummary = data.items.map(function(item) {
-        return (item.description || "") + " (x" + (item.quantity || 1) + " = " + (item.total || 0) + ")";
-      }).join("; ");
-    }
-    
-    sheet.appendRow([
-      new Date().toISOString(),
-      data.vendorName || "N/A",
-      data.invoiceNumber || "N/A",
-      data.invoiceDate || "N/A",
-      data.totalAmount || 0,
-      data.currency || "USD",
-      data.tax || 0,
-      data.subtotal || 0,
-      data.paymentMethod || "N/A",
-      data.items ? data.items.length : 0,
-      itemsSummary
-    ]);
-    
-    return ContentService.createTextOutput(JSON.stringify({ status: "success" }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}`;
 
 export default function Home() {
   // State
@@ -101,6 +54,7 @@ export default function Home() {
   const [isExtracting, setIsExtracting] = useState(false);
   const [extractStep, setExtractStep] = useState("");
   const [extractedData, setExtractedData] = useState(null);
+  const [invoiceId, setInvoiceId] = useState(null);
   const [extractError, setExtractError] = useState(null);
 
   const [isSyncing, setIsSyncing] = useState(false);
@@ -108,37 +62,72 @@ export default function Home() {
   const [syncMessage, setSyncMessage] = useState("");
   const [syncError, setSyncError] = useState(null);
 
-  // Settings Modal & Webhook
+  // Settings modal & Google Sheets connection
   const [showSettings, setShowSettings] = useState(false);
-  const [customWebhookUrl, setCustomWebhookUrl] = useState("");
   const [sheetViewUrl, setSheetViewUrl] = useState("");
-  const [copiedCode, setCopiedCode] = useState(false);
+  const [isGoogleConnected, setIsGoogleConnected] = useState(false);
+  const [connectionNotice, setConnectionNotice] = useState("");
+  const [accountError, setAccountError] = useState("");
+  const [invoiceHistory, setInvoiceHistory] = useState([]);
 
   const fileInputRef = useRef(null);
   const hasValidSheetViewUrl = isValidHttpUrl(sheetViewUrl);
 
-  // Load custom webhook from localStorage on mount
   useEffect(() => {
-    const saved = localStorage.getItem("docuai_webhook_url");
-    if (saved) setCustomWebhookUrl(saved);
-    const savedSheet = localStorage.getItem("docuai_sheet_view_url");
-    if (savedSheet && !savedSheet.includes("1XexampleSheetUrl")) {
-      setSheetViewUrl(savedSheet);
+    const query = new URLSearchParams(window.location.search);
+    const googleResult = query.get("google");
+    if (googleResult) {
+      const notices = {
+        connected: "Google Sheets is connected. Your invoice spreadsheet is ready.",
+        cancelled: "Google Sheets connection was cancelled.",
+        setup_error: "Google Sheets OAuth is not configured on the server yet.",
+        state_error: "Google connection could not be verified. Please try again.",
+        account_error: "Sign in to the same DocuAI account that started Google connection.",
+        callback_error: "Google did not complete the connection. Please try again.",
+        connection_error: "Could not create or connect your Google Sheet. Check configuration and try again.",
+      };
+      setConnectionNotice(notices[googleResult] || "");
+      setShowSettings(true);
+      window.history.replaceState({}, "", window.location.pathname);
     }
+
+    const loadAccountData = async () => {
+      try {
+        const [settingsResponse, invoicesResponse] = await Promise.all([
+          fetch("/api/settings"),
+          fetch("/api/invoices"),
+        ]);
+        const settingsJson = await settingsResponse.json();
+        const invoicesJson = await invoicesResponse.json();
+
+        if (!settingsResponse.ok) throw new Error(settingsJson.error || "Could not load account settings.");
+        if (!invoicesResponse.ok) throw new Error(invoicesJson.error || "Could not load invoice history.");
+
+        setSheetViewUrl(settingsJson.settings.sheetViewUrl || "");
+        setIsGoogleConnected(Boolean(settingsJson.settings.connected));
+        setInvoiceHistory(invoicesJson.invoices || []);
+      } catch (error) {
+        setAccountError(error.message || "Could not load account data.");
+      }
+    };
+
+    loadAccountData();
   }, []);
 
-  const handleSaveSettings = () => {
-    localStorage.setItem("docuai_webhook_url", customWebhookUrl.trim());
-    localStorage.setItem("docuai_sheet_view_url", sheetViewUrl.trim());
-    setCustomWebhookUrl((prev) => prev.trim());
-    setSheetViewUrl((prev) => prev.trim());
-    setShowSettings(false);
+  const refreshInvoiceHistory = async () => {
+    try {
+      const response = await fetch("/api/invoices");
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.error || "Could not refresh invoice history.");
+      setInvoiceHistory(json.invoices || []);
+    } catch (error) {
+      setAccountError(error.message || "Could not refresh invoice history.");
+    }
   };
 
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(APPS_SCRIPT_CODE);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+  const handleSignOut = async () => {
+    await createSupabaseClient().auth.signOut();
+    window.location.assign("/login");
   };
 
   // Convert SVG or uploaded file to base64
@@ -161,6 +150,7 @@ export default function Home() {
 
     setFile(uploadedFile);
     setExtractedData(null);
+    setInvoiceId(null);
 
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -178,6 +168,7 @@ export default function Home() {
       setExtractError(null);
       clearSyncStatus();
       setExtractedData(null);
+      setInvoiceId(null);
 
       if (sampleType === "vanguard") {
         const response = await fetch("/samples/invoice-vanguard.png");
@@ -252,6 +243,7 @@ export default function Home() {
         body: JSON.stringify({
           imageBase64: base64Data,
           mimeType: mimeType || "image/png",
+          fileName: file?.name || "Document",
         }),
       });
 
@@ -264,6 +256,8 @@ export default function Home() {
       await new Promise((r) => setTimeout(r, 300));
 
       setExtractedData(json.data);
+      setInvoiceId(json.invoiceId);
+      await refreshInvoiceHistory();
     } catch (err) {
       setExtractError(err.message);
     } finally {
@@ -274,7 +268,7 @@ export default function Home() {
 
   // Call Google Sheets Sync API
   const handleSyncToSheet = async () => {
-    if (!extractedData) return;
+    if (!extractedData || !invoiceId) return;
 
     setIsSyncing(true);
     setSyncError(null);
@@ -287,7 +281,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           data: extractedData,
-          customWebhookUrl: customWebhookUrl.trim() || undefined,
+          invoiceId,
         }),
       });
 
@@ -298,6 +292,7 @@ export default function Home() {
 
       setSyncSuccess(true);
       setSyncMessage(json.message || "Row appended to Google Sheet successfully");
+      await refreshInvoiceHistory();
     } catch (err) {
       setSyncError(err.message);
     } finally {
@@ -339,6 +334,18 @@ export default function Home() {
   const handleAddItem = () => {
     setExtractedData((prev) => (prev ? addInvoiceItem(prev) : prev));
     clearSyncStatus();
+  };
+
+  const handleLoadInvoice = (invoice) => {
+    setInvoiceId(invoice.id);
+    setExtractedData(invoice.data);
+    setFile({ name: invoice.source_file_name, size: 0, type: "" });
+    setFilePreview(null);
+    setBase64Data(null);
+    setMimeType(null);
+    setExtractError(null);
+    clearSyncStatus();
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   return (
@@ -385,12 +392,26 @@ export default function Home() {
               <Settings className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Integration Setup</span>
             </button>
+            <button
+              onClick={handleSignOut}
+              aria-label="Sign out"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign out</span>
+            </button>
           </div>
         </div>
       </header>
 
       {/* Main Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-8">
+        {accountError && (
+          <div role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+            {accountError} Check that the account data migration has been applied in Supabase.
+          </div>
+        )}
+
         {/* Hero Notice */}
         <div className="rounded-2xl bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/40 border border-indigo-500/20 p-5 sm:p-6 shadow-xl relative overflow-hidden">
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -427,6 +448,52 @@ export default function Home() {
           </div>
         </div>
 
+        <section aria-labelledby="invoice-history-title" className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4 sm:px-6">
+            <div className="flex items-center gap-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-400/20 bg-indigo-400/10 text-indigo-300">
+                <History className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 id="invoice-history-title" className="text-sm font-semibold text-white">Your invoice history</h2>
+                <p className="mt-0.5 text-xs text-slate-500">Only visible to the account currently signed in.</p>
+              </div>
+            </div>
+            <span className="rounded-full border border-slate-700 bg-slate-950/60 px-2.5 py-1 text-[11px] font-medium text-slate-400">
+              {invoiceHistory.length} {invoiceHistory.length === 1 ? "record" : "records"}
+            </span>
+          </div>
+          {invoiceHistory.length === 0 ? (
+            <p className="px-6 py-6 text-sm text-slate-500">Your extracted invoices will appear here and remain associated with your account.</p>
+          ) : (
+            <div className="divide-y divide-slate-800/80">
+              {invoiceHistory.slice(0, 5).map((invoice) => (
+                <div key={invoice.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-slate-100">
+                      {invoice.data?.vendorName || invoice.source_file_name || "Invoice"}
+                      <span className="ml-2 text-xs font-normal text-slate-500">{invoice.data?.invoiceNumber || "No invoice number"}</span>
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {invoice.data?.invoiceDate || new Date(invoice.created_at).toLocaleDateString()} · {invoice.data?.currency || ""}{toFiniteNumber(invoice.data?.totalAmount, 0).toFixed(2)}
+                      <span className={`ml-2 inline-flex items-center rounded-full px-2 py-0.5 ${invoice.status === "exported" ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200"}`}>
+                        {invoice.status === "exported" ? "Exported" : "Saved"}
+                      </span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadInvoice(invoice)}
+                    className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-medium text-slate-200 transition hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                  >
+                    Review invoice
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Split Screen Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: Document Upload & Preview (5 cols) */}
@@ -445,6 +512,7 @@ export default function Home() {
                       setBase64Data(null);
                       setMimeType(null);
                       setExtractedData(null);
+                      setInvoiceId(null);
                       setExtractError(null);
                       clearSyncStatus();
                     }}
@@ -455,7 +523,7 @@ export default function Home() {
                 )}
               </div>
 
-              {!filePreview ? (
+              {!filePreview && !file ? (
                 <div
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
@@ -497,18 +565,24 @@ export default function Home() {
               ) : (
                 <div className="flex flex-col gap-3">
                   <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-[380px] flex items-center justify-center p-2">
-                    {mimeType === "application/pdf" ? (
+                    {filePreview && mimeType === "application/pdf" ? (
                       <iframe
                         src={filePreview}
                         title="Uploaded PDF Invoice"
                         className="w-full h-[360px] rounded bg-white"
                       />
-                    ) : (
+                    ) : filePreview ? (
                       <img
                         src={filePreview}
                         alt="Uploaded Invoice"
                         className="max-h-[360px] w-auto object-contain rounded shadow"
                       />
+                    ) : (
+                      <div className="flex min-h-[220px] w-full flex-col items-center justify-center gap-3 rounded-lg bg-slate-900/60 text-center">
+                        <FileText className="h-9 w-9 text-indigo-300" />
+                        <p className="text-sm font-medium text-slate-200">Saved invoice record</p>
+                        <p className="max-w-xs text-xs leading-5 text-slate-500">The original upload is not stored. Your extracted fields are saved to this account.</p>
+                      </div>
                     )}
                   </div>
 
@@ -524,23 +598,29 @@ export default function Home() {
                   </div>
 
                   {/* Extract Button */}
-                  <button
-                    onClick={handleExtract}
-                    disabled={isExtracting}
-                    className="w-full mt-2 py-3 px-4 rounded-xl font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    {isExtracting ? (
-                      <>
-                        <RefreshCw className="h-4 w-4 animate-spin text-white" />
-                        <span>Processing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-4 w-4 text-amber-300" />
-                        <span>Extract Data with Gemini</span>
-                      </>
-                    )}
-                  </button>
+                  {base64Data ? (
+                    <button
+                      onClick={handleExtract}
+                      disabled={isExtracting}
+                      className="w-full mt-2 py-3 px-4 rounded-xl font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      {isExtracting ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 animate-spin text-white" />
+                          <span>Processing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-4 w-4 text-amber-300" />
+                          <span>Extract Data with Gemini</span>
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <p className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-center text-xs text-slate-500">
+                      Review the saved fields on the right, or upload a new document.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -800,19 +880,19 @@ export default function Home() {
               {extractedData && (
                 <div className="mt-6 pt-4 border-t border-slate-800 flex flex-col gap-3">
                   <button
-                    onClick={handleSyncToSheet}
-                    disabled={isSyncing}
+                    onClick={isGoogleConnected ? handleSyncToSheet : () => setShowSettings(true)}
+                    disabled={isSyncing || !invoiceId}
                     className="w-full py-3.5 px-6 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-lg shadow-emerald-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                   >
                     {isSyncing ? (
                       <>
                         <RefreshCw className="h-4 w-4 animate-spin text-white" />
-                        <span>Syncing to Google Sheet Webhook...</span>
+                        <span>Syncing to Google Sheets...</span>
                       </>
                     ) : (
                       <>
                         <FileSpreadsheet className="h-4 w-4" />
-                        <span>🚀 Append Row to Google Sheet</span>
+                        <span>{isGoogleConnected ? "🚀 Append Row to Google Sheet" : "Connect Google Sheets to Export"}</span>
                       </>
                     )}
                   </button>
@@ -853,7 +933,7 @@ export default function Home() {
                           onClick={() => setShowSettings(true)}
                           className="underline mt-1 font-medium text-rose-200 hover:text-white"
                         >
-                          Open Integration Setup to configure your Webhook URL
+                          Open Integration Setup to connect Google Sheets
                         </button>
                       </div>
                     </div>
@@ -903,7 +983,7 @@ export default function Home() {
                 STEP 03
               </div>
               <h4 className="text-sm font-semibold text-white">
-                Serverless Webhook Sync
+                Native Google Sheets API
               </h4>
               <p className="text-xs text-slate-400 leading-relaxed">
                 Next.js server-side proxy pushes payload directly to Google Apps
@@ -924,15 +1004,15 @@ export default function Home() {
         </p>
       </footer>
 
-      {/* Settings & Apps Script Modal */}
+      {/* Google Sheets Connection Modal */}
       {showSettings && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl flex flex-col gap-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Settings className="h-5 w-5 text-indigo-400" />
                 <h3 className="font-bold text-base text-white">
-                  Google Sheet Integration Setup
+                  Google Sheets Integration
                 </h3>
               </div>
               <button
@@ -943,107 +1023,55 @@ export default function Home() {
               </button>
             </div>
 
-            <div className="flex flex-col gap-4 text-xs text-slate-300">
-              <div>
-                <label className="block font-semibold text-slate-200 mb-1">
-                  Google Sheet Webhook URL (Apps Script Web App)
-                </label>
-                <input
-                  type="text"
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  value={customWebhookUrl}
-                  onChange={(e) => setCustomWebhookUrl(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-slate-200 text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none font-mono"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Leave blank to use the server environment default (configured
-                  in .env.local).
+            <div className="flex flex-col gap-4 text-sm text-slate-300">
+              {connectionNotice && (
+                <p role="status" className={`rounded-xl border p-3 text-xs leading-5 ${connectionNotice.startsWith("Google Sheets is connected") ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-100"}`}>
+                  {connectionNotice}
                 </p>
-              </div>
+              )}
 
-              <div>
-                <label className="block font-semibold text-slate-200 mb-1">
-                  Google Sheet Public View URL (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="https://docs.google.com/spreadsheets/d/..."
-                  value={sheetViewUrl}
-                  onChange={(e) => setSheetViewUrl(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-slate-200 text-xs focus:ring-1 focus:ring-indigo-500 focus:outline-none font-mono"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  This URL will open when you click &quot;Live Google Sheet&quot; to inspect
-                  newly added rows.
-                </p>
-              </div>
-
-              <div className="border-t border-slate-800 pt-3">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-semibold text-slate-200">
-                    2-Minute Google Apps Script Code:
-                  </span>
-                  <button
-                    onClick={handleCopyCode}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs transition-colors"
-                  >
-                    {copiedCode ? (
-                      <>
-                        <Check className="h-3 w-3 text-emerald-400" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" />
-                        <span>Copy Code</span>
-                      </>
-                    )}
-                  </button>
+              {isGoogleConnected ? (
+                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+                  <div className="flex items-start gap-3">
+                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                    <div className="min-w-0">
+                      <p className="font-semibold text-white">Your Google Sheet is ready</p>
+                      <p className="mt-1 text-xs leading-5 text-slate-400">DocuAI created a private invoice spreadsheet in your Google Drive. New exports append as rows in the Invoices tab.</p>
+                      <a href={sheetViewUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 underline-offset-4 hover:text-emerald-200 hover:underline">
+                        Open my spreadsheet <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  </div>
                 </div>
+              ) : (
+                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
+                  <p className="font-semibold text-white">One-time setup</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">Connect your Google account once. DocuAI will create a spreadsheet with the invoice columns and append each future export automatically.</p>
+                </div>
+              )}
 
-                <pre className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-[11px] font-mono text-slate-300 max-h-48 overflow-y-auto">
-                  {APPS_SCRIPT_CODE}
-                </pre>
+              <a
+                href="/api/google/connect"
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-slate-900 shadow-lg transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              >
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.75 3.27-8.1Z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z" />
+                  <path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.15a11 11 0 0 0 0 9.9l3.69-2.84Z" />
+                  <path fill="#EA4335" d="M12 4.36c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.09 14.97 0 12 0A11 11 0 0 0 2.15 7.05l3.69 2.84C6.71 7.29 9.14 4.36 12 4.36Z" />
+                </svg>
+                {isGoogleConnected ? "Reconnect Google account" : "Create my Google Sheet"}
+              </a>
 
-                <ol className="list-decimal list-inside mt-3 space-y-1 text-[11px] text-slate-400">
-                  <li>Create a new Google Sheet.</li>
-                  <li>
-                    Click{" "}
-                    <strong className="text-slate-300">
-                      Extensions &gt; Apps Script
-                    </strong>
-                    .
-                  </li>
-                  <li>Paste the code above and click Save (disk icon).</li>
-                  <li>
-                    Click{" "}
-                    <strong className="text-slate-300">
-                      Deploy &gt; New deployment
-                    </strong>
-                    .
-                  </li>
-                  <li>
-                    Select type: <strong className="text-slate-300">Web app</strong>.
-                    Set <strong className="text-slate-300">Who has access</strong>:{" "}
-                    <span className="text-emerald-400 font-semibold">Anyone</span>.
-                  </li>
-                  <li>Copy the Web App URL and paste it into the field above!</li>
-                </ol>
-              </div>
+              <p className="text-center text-[11px] leading-5 text-slate-500">DocuAI can create and update only the spreadsheet it creates for you. It does not access other Drive files.</p>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+            <div className="flex items-center justify-end gap-3 border-t border-slate-800 pt-4">
               <button
                 onClick={() => setShowSettings(false)}
-                className="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition-colors"
+                className="min-h-10 rounded-xl px-4 text-xs font-medium text-slate-400 transition-colors hover:text-white"
               >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveSettings}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20 transition-all cursor-pointer"
-              >
-                Save Settings
+                Done
               </button>
             </div>
           </div>

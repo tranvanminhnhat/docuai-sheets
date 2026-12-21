@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextResponse } from "next/server";
+import { getAuthenticatedUser } from "@/lib/supabase/server";
 
 const GEMINI_MODELS = [
   "gemini-3.8-flash",
@@ -129,6 +130,20 @@ const MAX_BASE64_LENGTH = 6_000_000;
 
 export async function POST(request) {
   try {
+    const { configured, user, supabase } = await getAuthenticatedUser();
+    if (!configured) {
+      return NextResponse.json(
+        { error: "Authentication is not configured on this server." },
+        { status: 503 }
+      );
+    }
+    if (!user) {
+      return NextResponse.json(
+        { error: "Please sign in to continue." },
+        { status: 401 }
+      );
+    }
+
     const body = await request.json();
     const { imageBase64, mimeType } = body || {};
 
@@ -179,7 +194,30 @@ export async function POST(request) {
       cleanBase64,
       resolvedMimeType
     );
-    return NextResponse.json({ success: true, data: parsedData });
+    const sourceFileName =
+      typeof body?.fileName === "string"
+        ? body.fileName.replace(/[\r\n]/g, " ").slice(0, 200)
+        : "Document";
+    const { data: invoice, error: saveError } = await supabase
+      .from("invoices")
+      .insert({
+        user_id: user.id,
+        source_file_name: sourceFileName || "Document",
+        data: parsedData,
+        status: "extracted",
+      })
+      .select("id")
+      .single();
+
+    if (saveError) {
+      console.error("Save extracted invoice failed:", saveError);
+      return NextResponse.json(
+        { error: "Invoice was extracted but could not be saved to your account. Apply the Supabase database migration and try again." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ success: true, data: parsedData, invoiceId: invoice.id });
   } catch (error) {
     console.error("Gemini Extraction Error:", error);
     return NextResponse.json(
