@@ -10,6 +10,7 @@ import {
   refreshGoogleAccessToken,
   createInvoiceSpreadsheet,
   appendInvoiceRow,
+  appendInvoiceRows,
 } from "../../lib/google-sheets.js";
 
 const VALID_TEST_KEY = randomBytes(32).toString("base64");
@@ -405,6 +406,80 @@ test.describe("lib/google-sheets.js — Token Exchange, Refresh & Sheets API (Mo
           0,
           "",
         ]);
+      }
+    );
+  });
+
+  test("appendInvoiceRows sends multiple invoices in a single batch POST and rejects empty arrays", async () => {
+    await assert.rejects(
+      () =>
+        appendInvoiceRows({
+          accessToken: "acc-1",
+          spreadsheetId: "sheet-batch",
+          invoices: [],
+        }),
+      /No invoice rows were provided for export\./
+    );
+
+    const calls = [];
+    await withMockFetch(
+      async (url, options) => {
+        calls.push({ url, options });
+        return jsonResponse({ updates: { updatedRows: 3 } }, 200);
+      },
+      async () => {
+        await appendInvoiceRows({
+          accessToken: "acc-batch",
+          spreadsheetId: "sheet-batch-1",
+          invoices: [
+            {
+              id: "1",
+              data: {
+                vendorName: "Vendor A",
+                invoiceNumber: "INV-001",
+                invoiceDate: "2026-12-01",
+                totalAmount: 100,
+                currency: "USD",
+                tax: 10,
+                subtotal: 90,
+                paymentMethod: "Card",
+                items: [{ description: "Hosting", quantity: 1, total: 90 }],
+              },
+            },
+            {
+              id: "2",
+              data: {
+                vendorName: "Vendor B",
+                totalAmount: 250,
+                currency: "VND",
+                items: [],
+              },
+            },
+            {
+              id: "3",
+              data: {},
+            },
+          ],
+        });
+
+        // Must be exactly 1 single batch request to Google Sheets API
+        assert.equal(calls.length, 1);
+        assert.match(
+          calls[0].url,
+          /sheet-batch-1\/values\/Invoices%21A%3AK:append\?valueInputOption=RAW&insertDataOption=INSERT_ROWS$/
+        );
+        assert.equal(calls[0].options.headers.Authorization, "Bearer acc-batch");
+
+        const payload = JSON.parse(calls[0].options.body);
+        assert.equal(payload.values.length, 3);
+        assert.equal(payload.values[0].length, 11);
+        assert.equal(payload.values[0][1], "Vendor A");
+        assert.equal(payload.values[0][10], "Hosting (x1 = 90)");
+        assert.equal(payload.values[1][1], "Vendor B");
+        assert.equal(payload.values[1][5], "VND");
+        assert.equal(payload.values[2][1], "N/A");
+        assert.equal(payload.values[2][4], 0);
+        assert.equal(payload.values[2][5], "USD");
       }
     );
   });

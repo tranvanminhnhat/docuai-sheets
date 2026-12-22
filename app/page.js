@@ -18,6 +18,7 @@ import {
   Zap,
   LogOut,
   History,
+  Search,
 } from "lucide-react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -44,6 +45,41 @@ function isValidHttpUrl(value) {
   }
 }
 
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error(`Could not read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function compressInvoiceImage(file) {
+  if (!file.type?.startsWith("image/") || file.type === "image/gif") {
+    return readFileAsDataUrl(file);
+  }
+
+  const dataUrl = await readFileAsDataUrl(file);
+  const image = await new Promise((resolve, reject) => {
+    const nextImage = new Image();
+    nextImage.onload = () => resolve(nextImage);
+    nextImage.onerror = () => reject(new Error(`Could not resize ${file.name}`));
+    nextImage.src = dataUrl;
+  });
+
+  const maxDimension = 1600;
+  const scale = Math.min(1, maxDimension / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
 export default function Home() {
   // State
   const [file, setFile] = useState(null);
@@ -55,7 +91,14 @@ export default function Home() {
   const [extractStep, setExtractStep] = useState("");
   const [extractedData, setExtractedData] = useState(null);
   const [invoiceId, setInvoiceId] = useState(null);
+  const [isDuplicate, setIsDuplicate] = useState(false);
+  const [duplicateOfId, setDuplicateOfId] = useState(null);
+  const [approveDuplicate, setApproveDuplicate] = useState(false);
   const [extractError, setExtractError] = useState(null);
+  const [batchFiles, setBatchFiles] = useState([]);
+  const [isBatchProcessing, setIsBatchProcessing] = useState(false);
+  const [batchProgress, setBatchProgress] = useState({ completed: 0, failed: 0, total: 0 });
+  const [batchResults, setBatchResults] = useState([]);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncSuccess, setSyncSuccess] = useState(false);
@@ -69,6 +112,7 @@ export default function Home() {
   const [connectionNotice, setConnectionNotice] = useState("");
   const [accountError, setAccountError] = useState("");
   const [invoiceHistory, setInvoiceHistory] = useState([]);
+  const [historySearch, setHistorySearch] = useState("");
 
   const fileInputRef = useRef(null);
   const hasValidSheetViewUrl = isValidHttpUrl(sheetViewUrl);
@@ -152,14 +196,15 @@ export default function Home() {
     setExtractedData(null);
     setInvoiceId(null);
 
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const result = e.target.result;
-      setFilePreview(result);
-      setBase64Data(result);
-      setMimeType(uploadedFile.type || "image/jpeg");
-    };
-    reader.readAsDataURL(uploadedFile);
+    compressInvoiceImage(uploadedFile)
+      .then((result) => {
+        setFilePreview(result);
+        setBase64Data(result);
+        setMimeType(uploadedFile.type || "image/jpeg");
+      })
+      .catch((error) => {
+        setExtractError(error.message);
+      });
   };
 
   // 1-Click Load Sample Invoice
@@ -248,6 +293,17 @@ export default function Home() {
       });
 
       const json = await res.json();
+      if (res.status === 409 && json.duplicate) {
+        const existing = json.existingInvoice;
+        setExtractedData(existing?.data || null);
+        setInvoiceId(existing?.id || null);
+        setIsDuplicate(true);
+        setDuplicateOfId(existing?.id || null);
+        setApproveDuplicate(false);
+        setExtractError("Duplicate skipped — this exact file already exists in your invoice history.");
+        await refreshInvoiceHistory();
+        return;
+      }
       if (!res.ok || !json.success) {
         throw new Error(json.error || "Failed to parse document");
       }
@@ -257,6 +313,9 @@ export default function Home() {
 
       setExtractedData(json.data);
       setInvoiceId(json.invoiceId);
+      setIsDuplicate(Boolean(json.isDuplicate));
+      setDuplicateOfId(json.duplicateOfId || null);
+      setApproveDuplicate(false);
       await refreshInvoiceHistory();
     } catch (err) {
       setExtractError(err.message);
@@ -282,6 +341,7 @@ export default function Home() {
         body: JSON.stringify({
           data: extractedData,
           invoiceId,
+          approveDuplicate,
         }),
       });
 
@@ -295,6 +355,170 @@ export default function Home() {
       await refreshInvoiceHistory();
     } catch (err) {
       setSyncError(err.message);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  // Batch processing helpers
+  const processBatchFiles = (uploadedFiles) => {
+    const files = Array.from(uploadedFiles || []).filter((uploadedFile) => {
+      const mimeType = uploadedFile.type || "";
+      return mimeType.startsWith("image/") || mimeType === "application/pdf";
+    });
+
+    if (files.length === 0) {
+      setExtractError("Please choose JPG, PNG, WEBP, GIF, or PDF files.");
+      return;
+    }
+
+    if (files.length > 5000) {
+      setExtractError("A batch is limited to 5000 files. Please split the remaining files into another batch.");
+      setBatchFiles(files.slice(0, 5000));
+      setBatchProgress({ completed: 0, failed: 0, total: 5000 });
+    } else {
+      setBatchFiles(files);
+      setBatchProgress({ completed: 0, failed: 0, total: files.length });
+    }
+    setBatchResults([]);
+    setExtractError(null);
+  };
+
+  const handleBatchExtract = async () => {
+    if (batchFiles.length === 0 || isBatchProcessing) return;
+
+    setIsBatchProcessing(true);
+    setExtractError(null);
+    setSyncError(null);
+    setSyncSuccess(false);
+    setSyncMessage("");
+
+    const validFiles = batchFiles.filter((uploadedFile) => uploadedFile.size <= MAX_UPLOAD_BYTES);
+    const oversizedFiles = batchFiles.filter((uploadedFile) => uploadedFile.size > MAX_UPLOAD_BYTES);
+    const results = oversizedFiles.map((uploadedFile) => ({
+      name: uploadedFile.name,
+      status: "failed",
+      invoiceId: null,
+      data: null,
+      error: "File is larger than 4 MB.",
+    }));
+
+    let completed = 0;
+    let failed = oversizedFiles.length;
+    let duplicateSkipped = 0;
+    setBatchResults([...results]);
+    setBatchProgress({ completed, failed, duplicateSkipped, total: batchFiles.length });
+
+    let nextIndex = 0;
+    const workerCount = Math.min(3, validFiles.length);
+
+    const publishResult = (result) => {
+      const existingIndex = results.findIndex((item) => item.name === result.name);
+      if (existingIndex >= 0) results[existingIndex] = result;
+      else results.push(result);
+
+      if (result.status === "completed") completed += 1;
+      else if (result.status === "duplicate") duplicateSkipped += 1;
+      else failed += 1;
+
+      setBatchResults([...results]);
+      setBatchProgress({ completed, failed, duplicateSkipped, total: batchFiles.length });
+    };
+
+    const worker = async () => {
+      while (nextIndex < validFiles.length) {
+        const index = nextIndex++;
+        const uploadedFile = validFiles[index];
+
+        try {
+          const dataUrl = await compressInvoiceImage(uploadedFile);
+          const cleanBase64 = String(dataUrl).includes(",")
+            ? String(dataUrl).split(",")[1]
+            : String(dataUrl);
+          const resolvedMimeType = String(dataUrl).match(/^data:([^;,]+)/)?.[1]
+            || (uploadedFile.type === "image/gif" ? "image/gif" : "image/jpeg");
+
+          const response = await fetch("/api/extract", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              imageBase64: cleanBase64,
+              mimeType: uploadedFile.type === "image/gif" ? "image/gif" : "image/jpeg",
+              fileName: uploadedFile.name,
+            }),
+          });
+          const json = await response.json();
+          if (response.status === 409 && json.duplicate) {
+            publishResult({
+              name: uploadedFile.name,
+              status: "duplicate",
+              invoiceId: null,
+              data: json.existingInvoice?.data || null,
+              isDuplicate: true,
+              existingInvoice: json.existingInvoice,
+              error: null,
+            });
+            return;
+          }
+          if (!response.ok || !json.success) {
+            throw new Error(json.error || "Failed to extract invoice.");
+          }
+
+          publishResult({
+            name: uploadedFile.name,
+            status: "completed",
+            invoiceId: json.invoiceId,
+            data: json.data,
+            error: null,
+          });
+        } catch (error) {
+          publishResult({
+            name: uploadedFile.name,
+            status: "failed",
+            invoiceId: null,
+            data: null,
+            error: error.message || "Failed to extract invoice.",
+          });
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    setIsBatchProcessing(false);
+    await refreshInvoiceHistory();
+  };
+
+  const handleBatchSyncToSheet = async () => {
+    const invoiceIds = batchResults
+      .filter((result) => result.status === "completed" && result.invoiceId)
+      .map((result) => result.invoiceId);
+
+    if (invoiceIds.length === 0) {
+      setSyncError("No successfully extracted invoices are available to export.");
+      return;
+    }
+
+    setIsSyncing(true);
+    setSyncError(null);
+    setSyncSuccess(false);
+    setSyncMessage("");
+
+    try {
+      const response = await fetch("/api/sync-sheet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invoiceIds }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || "Failed to export invoice batch.");
+      }
+
+      setSyncSuccess(true);
+      setSyncMessage(json.message || `${invoiceIds.length} rows exported successfully`);
+      await refreshInvoiceHistory();
+    } catch (error) {
+      setSyncError(error.message);
     } finally {
       setIsSyncing(false);
     }
@@ -338,6 +562,9 @@ export default function Home() {
 
   const handleLoadInvoice = (invoice) => {
     setInvoiceId(invoice.id);
+    setIsDuplicate(Boolean(invoice.is_duplicate));
+    setDuplicateOfId(invoice.duplicate_of_id || null);
+    setApproveDuplicate(false);
     setExtractedData(invoice.data);
     setFile({ name: invoice.source_file_name, size: 0, type: "" });
     setFilePreview(null);
@@ -347,6 +574,26 @@ export default function Home() {
     clearSyncStatus();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
+
+  const normalizedHistorySearch = historySearch.trim().toLowerCase();
+  const filteredInvoiceHistory = normalizedHistorySearch
+    ? invoiceHistory.filter((invoice) => {
+        const searchable = [
+          invoice.source_file_name,
+          invoice.status,
+          invoice.data?.vendorName,
+          invoice.data?.invoiceNumber,
+          invoice.data?.invoiceDate,
+          invoice.data?.currency,
+          invoice.data?.totalAmount,
+          invoice.data?.paymentMethod,
+        ]
+          .filter((value) => value !== null && value !== undefined)
+          .join(" ")
+          .toLowerCase();
+        return searchable.includes(normalizedHistorySearch);
+      })
+    : invoiceHistory;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 font-sans">
@@ -448,56 +695,10 @@ export default function Home() {
           </div>
         </div>
 
-        <section aria-labelledby="invoice-history-title" className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-5 py-4 sm:px-6">
-            <div className="flex items-center gap-3">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-400/20 bg-indigo-400/10 text-indigo-300">
-                <History className="h-4 w-4" />
-              </span>
-              <div>
-                <h2 id="invoice-history-title" className="text-sm font-semibold text-white">Your invoice history</h2>
-                <p className="mt-0.5 text-xs text-slate-500">Only visible to the account currently signed in.</p>
-              </div>
-            </div>
-            <span className="rounded-full border border-slate-700 bg-slate-950/60 px-2.5 py-1 text-[11px] font-medium text-slate-400">
-              {invoiceHistory.length} {invoiceHistory.length === 1 ? "record" : "records"}
-            </span>
-          </div>
-          {invoiceHistory.length === 0 ? (
-            <p className="px-6 py-6 text-sm text-slate-500">Your extracted invoices will appear here and remain associated with your account.</p>
-          ) : (
-            <div className="divide-y divide-slate-800/80">
-              {invoiceHistory.slice(0, 5).map((invoice) => (
-                <div key={invoice.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-100">
-                      {invoice.data?.vendorName || invoice.source_file_name || "Invoice"}
-                      <span className="ml-2 text-xs font-normal text-slate-500">{invoice.data?.invoiceNumber || "No invoice number"}</span>
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {invoice.data?.invoiceDate || new Date(invoice.created_at).toLocaleDateString()} · {invoice.data?.currency || ""}{toFiniteNumber(invoice.data?.totalAmount, 0).toFixed(2)}
-                      <span className={`ml-2 inline-flex items-center rounded-full px-2 py-0.5 ${invoice.status === "exported" ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200"}`}>
-                        {invoice.status === "exported" ? "Exported" : "Saved"}
-                      </span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleLoadInvoice(invoice)}
-                    className="inline-flex min-h-9 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-3 text-xs font-medium text-slate-200 transition hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-                  >
-                    Review invoice
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
         {/* Split Screen Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Document Upload & Preview (5 cols) */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
+          {/* Left Column: Document Upload & Preview (4 cols) */}
+          <div className="lg:col-span-4 flex flex-col gap-4">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
@@ -523,13 +724,17 @@ export default function Home() {
                 )}
               </div>
 
-              {!filePreview && !file ? (
+              {!filePreview && !file && batchFiles.length === 0 ? (
                 <div
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
                     e.preventDefault();
-                    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                      processUploadedFile(e.dataTransfer.files[0]);
+                    if (e.dataTransfer.files?.length) {
+                      if (e.dataTransfer.files.length === 1) {
+                        processUploadedFile(e.dataTransfer.files[0]);
+                      } else {
+                        processBatchFiles(e.dataTransfer.files);
+                      }
                     }
                   }}
                   onClick={() => fileInputRef.current?.click()}
@@ -539,7 +744,7 @@ export default function Home() {
                     <UploadCloud className="h-6 w-6" />
                   </div>
                   <p className="text-sm font-medium text-slate-200 mb-1">
-                    Drag & drop invoice or receipt here
+                    Drag & drop one or thousands of invoices here
                   </p>
                   <p className="text-xs text-slate-500 mb-4">
                     Supports JPG, PNG, WEBP, or PDF (max 4 MB)
@@ -554,15 +759,18 @@ export default function Home() {
                     ref={fileInputRef}
                     type="file"
                     accept="image/*,application/pdf"
+                    multiple
                     className="hidden"
                     onChange={(e) => {
-                      if (e.target.files && e.target.files[0]) {
+                      if (e.target.files?.length === 1) {
                         processUploadedFile(e.target.files[0]);
+                      } else if (e.target.files?.length > 1) {
+                        processBatchFiles(e.target.files);
                       }
                     }}
                   />
                 </div>
-              ) : (
+              ) : filePreview ? (
                 <div className="flex flex-col gap-3">
                   <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-[380px] flex items-center justify-center p-2">
                     {filePreview && mimeType === "application/pdf" ? (
@@ -577,13 +785,7 @@ export default function Home() {
                         alt="Uploaded Invoice"
                         className="max-h-[360px] w-auto object-contain rounded shadow"
                       />
-                    ) : (
-                      <div className="flex min-h-[220px] w-full flex-col items-center justify-center gap-3 rounded-lg bg-slate-900/60 text-center">
-                        <FileText className="h-9 w-9 text-indigo-300" />
-                        <p className="text-sm font-medium text-slate-200">Saved invoice record</p>
-                        <p className="max-w-xs text-xs leading-5 text-slate-500">The original upload is not stored. Your extracted fields are saved to this account.</p>
-                      </div>
-                    )}
+                    ) : null}
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-slate-400 px-1">
@@ -622,7 +824,83 @@ export default function Home() {
                     </p>
                   )}
                 </div>
-              )}
+              ) : batchFiles.length > 0 ? (
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-100">{batchFiles.length} invoices queued</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {batchProgress.completed} completed · {batchProgress.failed} failed
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchFiles([]);
+                        setBatchResults([]);
+                        setBatchProgress({ completed: 0, failed: 0, total: 0 });
+                      }}
+                      className="text-xs text-slate-400 hover:text-rose-400"
+                    >
+                      Clear batch
+                    </button>
+                  </div>
+
+                  {batchProgress.total > 0 && (
+                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full bg-indigo-500 transition-all"
+                        style={{ width: `${((batchProgress.completed + batchProgress.failed) / batchProgress.total) * 100}%` }}
+                      />
+                    </div>
+                  )}
+
+                  <div className="max-h-[300px] space-y-2 overflow-y-auto">
+                    {batchFiles.slice(0, 100).map((uploadedFile, index) => {
+                      const result = batchResults.find((item) => item.name === uploadedFile.name);
+                      return (
+                        <div key={`${uploadedFile.name}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2">
+                          <span className="min-w-0 truncate text-xs text-slate-300">{uploadedFile.name}</span>
+                          <span className={`shrink-0 text-[11px] ${result?.status === "completed" ? "text-emerald-300" : result?.status === "failed" ? "text-rose-300" : "text-slate-500"}`}>
+                            {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : "Queued"}
+                          </span>
+                        </div>
+                      );
+                    })}
+                    {batchFiles.length > 100 && (
+                      <p className="text-center text-xs text-slate-500">+{batchFiles.length - 100} more files</p>
+                    )}
+                  </div>
+
+                  {batchResults.length > 0 && batchResults.some((result) => result.status === "failed") && (
+                    <p className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                      {batchResults.filter((result) => result.status === "failed").length} file(s) failed. Keep the files and retry extraction.
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleBatchExtract}
+                    disabled={isBatchProcessing}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isBatchProcessing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4 text-amber-300" />}
+                    {isBatchProcessing ? "Processing batch..." : "Extract all invoices"}
+                  </button>
+
+                  {batchResults.some((result) => result.status === "completed") && (
+                    <button
+                      type="button"
+                      onClick={handleBatchSyncToSheet}
+                      disabled={isSyncing}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isSyncing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                      {isSyncing ? "Exporting batch..." : "Export completed rows to Sheets"}
+                    </button>
+                  )}
+                </div>
+              ) : null}
 
               {/* Status Indicator */}
               {isExtracting && (
@@ -658,8 +936,8 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Right Column: Extracted Structured Data & Sync (7 cols) */}
-          <div className="lg:col-span-7 flex flex-col gap-4">
+          {/* Center Column: Extracted Structured Data & Sync (5 cols) */}
+          <div className="lg:col-span-5 flex flex-col gap-4">
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm min-h-[480px] flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
@@ -942,6 +1220,83 @@ export default function Home() {
               )}
             </div>
           </div>
+
+          {/* Right Sidebar: Searchable Invoice History (3 cols) */}
+          <aside className="lg:col-span-3 lg:sticky lg:top-24 lg:self-start" aria-labelledby="invoice-history-title">
+            <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-sm">
+              <div className="border-b border-slate-800 px-4 py-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-400/20 bg-indigo-400/10 text-indigo-300">
+                      <History className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <h2 id="invoice-history-title" className="text-sm font-semibold text-white">Invoice history</h2>
+                      <p className="text-[11px] text-slate-500">{invoiceHistory.length} saved records</p>
+                    </div>
+                  </div>
+                  <span className="rounded-full border border-slate-700 bg-slate-950/60 px-2 py-1 text-[10px] font-medium text-slate-400">
+                    {filteredInvoiceHistory.length}
+                  </span>
+                </div>
+
+                <label className="mt-3 block">
+                  <span className="sr-only">Search invoice history</span>
+                  <span className="relative block">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <input
+                      type="search"
+                      value={historySearch}
+                      onChange={(event) => setHistorySearch(event.target.value)}
+                      placeholder="Search vendor, invoice, status..."
+                      className="h-10 w-full rounded-lg border border-slate-700 bg-slate-950/70 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-indigo-500/70 focus:ring-2 focus:ring-indigo-500/20"
+                    />
+                  </span>
+                </label>
+              </div>
+
+              <div className="h-[calc(100vh-15rem)] min-h-[420px] max-h-[620px] overflow-y-auto overscroll-contain">
+                {filteredInvoiceHistory.length === 0 ? (
+                  <div className="px-4 py-8 text-center">
+                    <p className="text-xs text-slate-500">
+                      {normalizedHistorySearch ? "No invoices match this search." : "No invoice history yet."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-800/80">
+                    {filteredInvoiceHistory.map((invoice) => (
+                      <button
+                        key={invoice.id}
+                        type="button"
+                        onClick={() => handleLoadInvoice(invoice)}
+                        className="block w-full px-4 py-3 text-left transition hover:bg-slate-800/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="min-w-0 truncate text-xs font-semibold text-slate-100">
+                            {invoice.data?.vendorName || invoice.source_file_name || "Invoice"}
+                          </p>
+                          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${invoice.status === "exported" ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200"}`}>
+                            {invoice.status === "exported" ? "Exported" : "Saved"}
+                          </span>
+                        </div>
+                        <p className="mt-1 truncate text-[11px] text-slate-500">
+                          {invoice.data?.invoiceNumber || "No invoice number"}
+                        </p>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate text-slate-500">
+                            {invoice.data?.invoiceDate || new Date(invoice.created_at).toLocaleDateString()}
+                          </span>
+                          <span className="shrink-0 font-semibold text-slate-200">
+                            {invoice.data?.currency || ""}{toFiniteNumber(invoice.data?.totalAmount, 0).toFixed(2)}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          </aside>
         </div>
 
         {/* Technical Architecture Section */}

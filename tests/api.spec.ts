@@ -36,6 +36,7 @@ test.describe('API & Security — Unauthenticated Access Control', () => {
     const payloads = [
       { endpoint: '/api/extract', data: { imageBase64: 'test', mimeType: 'image/png' } },
       { endpoint: '/api/sync-sheet', data: { invoiceId: '00000000-0000-0000-0000-000000000000', data: {} } },
+      { endpoint: '/api/sync-sheet', data: { invoiceIds: ['00000000-0000-0000-0000-000000000000'] } },
     ];
 
     for (const { endpoint, data } of payloads) {
@@ -120,6 +121,27 @@ test.describe('API & Validation — Authenticated Contracts', () => {
       data: { data: { vendorName: 'Test' }, invoiceId: 'not-a-uuid' },
     });
     expect(badIdRes.status()).toBe(400);
+  });
+
+  test('POST /api/sync-sheet rejects invalid batch invoiceIds (empty, oversized >5000, non-UUID)', async ({ page }) => {
+    const emptyBatchRes = await page.request.post('/api/sync-sheet', {
+      data: { invoiceIds: [] },
+    });
+    expect(emptyBatchRes.status()).toBe(400);
+
+    const oversizedBatchRes = await page.request.post('/api/sync-sheet', {
+      data: {
+        invoiceIds: Array.from({ length: 5001 }, () => '00000000-0000-0000-0000-000000000000'),
+      },
+    });
+    expect(oversizedBatchRes.status()).toBe(400);
+
+    const invalidUuidBatchRes = await page.request.post('/api/sync-sheet', {
+      data: {
+        invoiceIds: ['00000000-0000-0000-0000-000000000000', 'not-a-valid-uuid'],
+      },
+    });
+    expect(invalidUuidBatchRes.status()).toBe(400);
   });
 
   test('GET /api/google/callback rejects mismatched CSRF state', async ({ page }) => {

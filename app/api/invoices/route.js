@@ -17,10 +17,10 @@ export async function GET(request) {
 
     const { data, error } = await supabase
       .from("invoices")
-      .select("id, source_file_name, data, status, created_at")
+      .select("id, source_file_name, data, status, is_duplicate, duplicate_of_id, created_at")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false })
-      .limit(50);
+      .limit(500);
 
     if (error) throw error;
     return NextResponse.json({ invoices: data || [] });

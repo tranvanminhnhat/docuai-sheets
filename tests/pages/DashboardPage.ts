@@ -10,6 +10,10 @@ export class DashboardPage {
   readonly vendorField: Locator;
   readonly exportButton: Locator;
   readonly exportSuccessText: Locator;
+  readonly batchFileInput: Locator;
+  readonly extractAllButton: Locator;
+  readonly exportBatchButton: Locator;
+  readonly clearBatchButton: Locator;
 
   constructor(page: Page) {
     this.page = page;
@@ -23,6 +27,10 @@ export class DashboardPage {
     this.vendorField = page.getByText('Vendor Name', { exact: true }).locator('..').getByRole('textbox');
     this.exportButton = page.getByRole('button', { name: 'Append Row to Google Sheet' });
     this.exportSuccessText = page.getByText('Row appended successfully!');
+    this.batchFileInput = page.locator('input[type="file"][multiple]');
+    this.extractAllButton = page.getByRole('button', { name: 'Extract all invoices' });
+    this.exportBatchButton = page.getByRole('button', { name: 'Export completed rows to Sheets' });
+    this.clearBatchButton = page.getByRole('button', { name: 'Clear batch' });
   }
 
   async expectLoaded() {

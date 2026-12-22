@@ -1,112 +1,179 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { buildDuplicateKey, computeFileHash } from "@/lib/invoice-duplicates";
 
-const GEMINI_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3.7-flash",
-  "gemini-3.5-flash",
+const DEFAULT_GEMINI_MODELS = [
   "gemini-3.1-flash-lite",
   "gemini-3-flash-preview",
   "gemini-flash-latest",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.5-flash",
 ];
+
+const LAST_WORKING_MODEL_TTL_MS = 5 * 60 * 1000;
+const MODEL_TIMEOUT_MS = 10000;
+const MAX_RATE_LIMIT_ATTEMPTS = 2;
+
+let lastWorkingModelCache = null;
+
+function sleep(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function getGeminiModels() {
+  const configured = process.env.GEMINI_MODEL?.trim();
+  const candidates = configured
+    ? [configured, ...DEFAULT_GEMINI_MODELS]
+    : DEFAULT_GEMINI_MODELS;
+  return [...new Set(candidates.filter(Boolean))];
+}
+
+function getCachedWorkingModel() {
+  if (!lastWorkingModelCache) return null;
+  if (Date.now() - lastWorkingModelCache.updatedAt > LAST_WORKING_MODEL_TTL_MS) {
+    lastWorkingModelCache = null;
+    return null;
+  }
+  return lastWorkingModelCache.model;
+}
+
+function isTransientError(message) {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("429") ||
+    normalized.includes("503") ||
+    normalized.includes("unavailable") ||
+    normalized.includes("not_found") ||
+    normalized.includes("404") ||
+    normalized.includes("high demand") ||
+    normalized.includes("overloaded") ||
+    normalized.includes("timeout") ||
+    normalized.includes("timed out") ||
+    normalized.includes("aborted")
+  );
+}
+
+function isRateLimitError(message) {
+  const normalized = message.toLowerCase();
+  return normalized.includes("429") || normalized.includes("resource_exhausted");
+}
 
 async function generateInvoiceData(ai, cleanBase64, mimeType) {
   let lastError = null;
+  const defaultModels = getGeminiModels();
+  const cachedModel = getCachedWorkingModel();
+  const models = cachedModel
+    ? [cachedModel, ...defaultModels.filter((model) => model !== cachedModel)]
+    : defaultModels;
 
-  for (const model of GEMINI_MODELS) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: [
-          {
-            role: "user",
-            parts: [
-              {
-                text: "You are an expert accountant and document intelligence AI. Extract all key details from this invoice or receipt image accurately. Return strictly the structured JSON data according to the schema provided.",
-              },
-              {
-                inlineData: {
-                  data: cleanBase64,
-                  mimeType: mimeType || "image/jpeg",
+  for (const model of models) {
+    const startedAt = Date.now();
+
+    for (let attempt = 0; attempt < MAX_RATE_LIMIT_ATTEMPTS; attempt += 1) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text: "You are an expert accountant and document intelligence AI. Extract all key details from this invoice or receipt image accurately. Return strictly the structured JSON data according to the schema provided.",
                 },
-              },
-            ],
-          },
-        ],
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              vendorName: {
-                type: Type.STRING,
-                description: "Company or seller name",
-              },
-              invoiceNumber: {
-                type: Type.STRING,
-                description: "Invoice or receipt reference number",
-              },
-              invoiceDate: {
-                type: Type.STRING,
-                description: "Date of invoice in YYYY-MM-DD format",
-              },
-              currency: {
-                type: Type.STRING,
-                description: "Currency symbol or code (e.g. USD, EUR, VND, $)",
-              },
-              items: {
-                type: Type.ARRAY,
-                description: "List of purchased items or services",
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    description: { type: Type.STRING },
-                    quantity: { type: Type.NUMBER },
-                    unitPrice: { type: Type.NUMBER },
-                    total: { type: Type.NUMBER },
+                {
+                  inlineData: {
+                    data: cleanBase64,
+                    mimeType: mimeType || "image/jpeg",
                   },
-                  required: ["description", "total"],
+                },
+              ],
+            },
+          ],
+          config: {
+            httpOptions: { timeout: MODEL_TIMEOUT_MS },
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                vendorName: {
+                  type: Type.STRING,
+                  description: "Company or seller name",
+                },
+                invoiceNumber: {
+                  type: Type.STRING,
+                  description: "Invoice or receipt reference number",
+                },
+                invoiceDate: {
+                  type: Type.STRING,
+                  description: "Date of invoice in YYYY-MM-DD format",
+                },
+                currency: {
+                  type: Type.STRING,
+                  description: "Currency symbol or code (e.g. USD, EUR, VND, $)",
+                },
+                items: {
+                  type: Type.ARRAY,
+                  description: "List of purchased items or services",
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      description: { type: Type.STRING },
+                      quantity: { type: Type.NUMBER },
+                      unitPrice: { type: Type.NUMBER },
+                      total: { type: Type.NUMBER },
+                    },
+                    required: ["description", "total"],
+                  },
+                },
+                subtotal: { type: Type.NUMBER },
+                tax: { type: Type.NUMBER },
+                totalAmount: {
+                  type: Type.NUMBER,
+                  description: "Final total payment amount",
+                },
+                paymentMethod: {
+                  type: Type.STRING,
+                  description: "Credit Card, Cash, Bank Transfer, etc.",
                 },
               },
-              subtotal: { type: Type.NUMBER },
-              tax: { type: Type.NUMBER },
-              totalAmount: {
-                type: Type.NUMBER,
-                description: "Final total payment amount",
-              },
-              paymentMethod: {
-                type: Type.STRING,
-                description: "Credit Card, Cash, Bank Transfer, etc.",
-              },
+              required: ["vendorName", "invoiceDate", "totalAmount"],
             },
-            required: ["vendorName", "invoiceDate", "totalAmount"],
           },
-        },
-      });
+        });
 
-      const rawText = typeof response?.text === "string" ? response.text : "";
-      if (!rawText.trim()) {
-        throw new Error("Gemini returned an empty response body");
-      }
+        const rawText = typeof response?.text === "string" ? response.text : "";
+        if (!rawText.trim()) {
+          throw new Error("Gemini returned an empty response body");
+        }
 
-      return JSON.parse(rawText);
-    } catch (error) {
-      const message = error?.message || String(error);
-      lastError = message;
+        const parsedData = JSON.parse(rawText);
+        lastWorkingModelCache = { model, updatedAt: Date.now() };
+        console.info(`[Gemini] model=${model} elapsedMs=${Date.now() - startedAt} status=succeeded`);
+        return parsedData;
+      } catch (error) {
+        const elapsedMs = Date.now() - startedAt;
+        const message = error?.message || String(error);
+        lastError = message;
 
-      const isUnavailableModel =
-        message.includes("NOT_FOUND") ||
-        message.includes("404") ||
-        message.includes("503") ||
-        message.includes("UNAVAILABLE") ||
-        message.includes("high demand") ||
-        message.includes("overloaded") ||
-        message.includes("not available") ||
-        message.includes("not found");
+        if (!isTransientError(message)) {
+          console.warn(`[Gemini] model=${model} elapsedMs=${elapsedMs} status=failed`);
+          throw error;
+        }
 
-      if (!isUnavailableModel) {
-        throw error;
+        if (isRateLimitError(message) && attempt + 1 < MAX_RATE_LIMIT_ATTEMPTS) {
+          const backoffMs = 250 * 2 ** attempt;
+          console.warn(`[Gemini] model=${model} status=rate_limited retryMs=${backoffMs}`);
+          await sleep(backoffMs);
+          continue;
+        }
+
+        console.warn(`[Gemini] model=${model} elapsedMs=${elapsedMs} status=failover`);
+        break;
+      } finally {
+        const elapsedTime = Date.now() - startedAt;
+        console.log(`Model: ${model}, Elapsed Time: ${elapsedTime}ms`);
       }
     }
   }
@@ -179,6 +246,31 @@ export async function POST(request) {
       );
     }
 
+    const fileHash = computeFileHash(cleanBase64);
+    if (!body?.allowDuplicate && fileHash) {
+      const { data: existingFile, error: duplicateFileError } = await supabase
+        .from("invoices")
+        .select("id, source_file_name, data, status, created_at")
+        .eq("user_id", user.id)
+        .eq("file_hash", fileHash)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (duplicateFileError) throw duplicateFileError;
+      if (existingFile) {
+        return NextResponse.json(
+          {
+            error: "Duplicate file detected.",
+            duplicate: true,
+            duplicateReason: "matching_file",
+            existingInvoice: existingFile,
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
@@ -198,6 +290,28 @@ export async function POST(request) {
       typeof body?.fileName === "string"
         ? body.fileName.replace(/[\r\n]/g, " ").slice(0, 200)
         : "Document";
+
+    const duplicateKey = buildDuplicateKey(parsedData);
+    let isDuplicate = false;
+    let duplicateOfId = null;
+
+    if (duplicateKey) {
+      const { data: existingBusinessInvoice, error: duplicateKeyError } = await supabase
+        .from("invoices")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("duplicate_key", duplicateKey)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (duplicateKeyError) throw duplicateKeyError;
+      if (existingBusinessInvoice) {
+        isDuplicate = true;
+        duplicateOfId = existingBusinessInvoice.id;
+      }
+    }
+
     const { data: invoice, error: saveError } = await supabase
       .from("invoices")
       .insert({
@@ -205,6 +319,10 @@ export async function POST(request) {
         source_file_name: sourceFileName || "Document",
         data: parsedData,
         status: "extracted",
+        file_hash: fileHash,
+        duplicate_key: duplicateKey,
+        is_duplicate: isDuplicate,
+        duplicate_of_id: duplicateOfId,
       })
       .select("id")
       .single();
@@ -217,7 +335,14 @@ export async function POST(request) {
       );
     }
 
-    return NextResponse.json({ success: true, data: parsedData, invoiceId: invoice.id });
+    return NextResponse.json({
+      success: true,
+      data: parsedData,
+      invoiceId: invoice.id,
+      isDuplicate,
+      duplicateOfId,
+      duplicateReason: isDuplicate ? "matching_invoice_fields" : null,
+    });
   } catch (error) {
     console.error("Gemini Extraction Error:", error);
     return NextResponse.json(
