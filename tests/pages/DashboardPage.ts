@@ -2,9 +2,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 export class DashboardPage {
   readonly page: Page;
-  readonly heroHeading: Locator;
-  readonly sampleAgencyButton: Locator;
   readonly uploadedPreview: Locator;
+  readonly fileInput: Locator;
   readonly extractButton: Locator;
   readonly readyToExportBadge: Locator;
   readonly vendorField: Locator;
@@ -17,11 +16,8 @@ export class DashboardPage {
 
   constructor(page: Page) {
     this.page = page;
-    this.heroHeading = page.getByRole('heading', {
-      name: 'Automated Invoice & Receipt Parsing to Google Sheets',
-    });
-    this.sampleAgencyButton = page.getByRole('button', { name: 'Sample 1: AI Agency Invoice' });
     this.uploadedPreview = page.getByAltText('Uploaded Invoice');
+    this.fileInput = page.locator('input[type="file"]:not([multiple])');
     this.extractButton = page.getByRole('button', { name: 'Extract Data with Gemini' });
     this.readyToExportBadge = page.getByText('Ready to Export');
     this.vendorField = page.getByText('Vendor Name', { exact: true }).locator('..').getByRole('textbox');
@@ -35,13 +31,12 @@ export class DashboardPage {
 
   async expectLoaded() {
     await expect(this.page).toHaveURL(/\/$/);
-    await expect(this.heroHeading).toBeVisible();
+    await expect(this.fileInput).toBeAttached();
   }
 
-  async loadSampleAgencyInvoice() {
-    await this.sampleAgencyButton.click();
+  async uploadInvoice(file = { name: 'invoice.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64') }) {
+    await this.fileInput.setInputFiles(file);
     await expect(this.uploadedPreview).toBeVisible();
-    await expect(this.page.getByText('invoice-vanguard-agency.png')).toBeVisible();
   }
 
   async extractData() {

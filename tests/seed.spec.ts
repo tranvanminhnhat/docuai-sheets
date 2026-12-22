@@ -65,7 +65,7 @@ test.describe('Authenticated Invoice Workflow — Happy Path & Mocked API Scenar
     await dashboard.expectLoaded();
   });
 
-  test('happy path: load sample invoice, extract data, and append to Google Sheets', async ({ page }) => {
+  test('happy path: upload invoice, extract data, and append to Google Sheets', async ({ page }) => {
     await page.route('**/api/extract', async (route) => {
       await route.fulfill({
         status: 200,
@@ -87,7 +87,7 @@ test.describe('Authenticated Invoice Workflow — Happy Path & Mocked API Scenar
       });
     });
 
-    await dashboard.loadSampleAgencyInvoice();
+    await dashboard.uploadInvoice();
     await dashboard.extractData();
 
     await expect(dashboard.vendorField).toHaveValue('Vanguard Agency');
@@ -105,7 +105,7 @@ test.describe('Authenticated Invoice Workflow — Happy Path & Mocked API Scenar
       });
     });
 
-    await dashboard.loadSampleAgencyInvoice();
+    await dashboard.uploadInvoice();
     await dashboard.extractButton.click();
 
     await expect(page.getByText('Simulated Gemini service outage')).toBeVisible();
@@ -122,7 +122,7 @@ test.describe('Authenticated Invoice Workflow — Happy Path & Mocked API Scenar
       });
     });
 
-    await dashboard.loadSampleAgencyInvoice();
+    await dashboard.uploadInvoice();
     await dashboard.extractButton.click();
 
     await expect(page.getByText(/Inspecting invoice layout with Gemini Flash/i)).toBeVisible();
@@ -146,7 +146,7 @@ test.describe('Authenticated Invoice Workflow — Happy Path & Mocked API Scenar
       });
     });
 
-    await dashboard.loadSampleAgencyInvoice();
+    await dashboard.uploadInvoice();
     await dashboard.extractData();
     await dashboard.exportButton.click();
 

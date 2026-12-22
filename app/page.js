@@ -13,12 +13,10 @@ import {
   FileText,
   Trash2,
   Plus,
-  ArrowRight,
-  ShieldCheck,
-  Zap,
   LogOut,
   History,
   Search,
+  ArrowRight,
 } from "lucide-react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -205,65 +203,6 @@ export default function Home() {
       .catch((error) => {
         setExtractError(error.message);
       });
-  };
-
-  // 1-Click Load Sample Invoice
-  const handleLoadSample = async (sampleType = "vanguard") => {
-    try {
-      setExtractError(null);
-      clearSyncStatus();
-      setExtractedData(null);
-      setInvoiceId(null);
-
-      if (sampleType === "vanguard") {
-        const response = await fetch("/samples/invoice-vanguard.png");
-        const blob = await response.blob();
-        const reader = new FileReader();
-        reader.onload = () => {
-          setFile({
-            name: "invoice-vanguard-agency.png",
-            size: blob.size,
-            type: "image/png",
-          });
-          setFilePreview(reader.result);
-          setBase64Data(reader.result);
-          setMimeType("image/png");
-        };
-        reader.readAsDataURL(blob);
-      } else {
-        const response = await fetch("/samples/invoice-hardware.svg");
-        const svgText = await response.text();
-
-        const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = 800;
-          canvas.height = 1000;
-          const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0);
-
-          const pngDataUrl = canvas.toDataURL("image/png");
-          setFile({
-            name: "invoice-dell-sample.png",
-            size: 142800,
-            type: "image/png",
-          });
-          setFilePreview(pngDataUrl);
-          setBase64Data(pngDataUrl);
-          setMimeType("image/png");
-          URL.revokeObjectURL(url);
-        };
-        img.src = url;
-      }
-    } catch (err) {
-      console.error("Failed to load sample:", err);
-      setExtractError("Could not load sample invoice.");
-    }
   };
 
   // Call Extraction API
@@ -605,17 +544,9 @@ export default function Home() {
               <FileSpreadsheet className="h-5 w-5 text-white" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-lg tracking-tight text-white">
-                  DocuAI
-                </span>
-                <span className="text-xs px-2 py-0.5 rounded-full font-mono font-medium bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                  Gemini Flash + Sheets
-                </span>
-              </div>
-              <p className="text-xs text-slate-400 hidden sm:block">
-                AI Document Intelligence & Autonomous Workflow Pipeline
-              </p>
+              <span className="font-bold text-lg tracking-tight text-white">
+                DocuAI
+              </span>
             </div>
           </div>
 
@@ -652,48 +583,12 @@ export default function Home() {
       </header>
 
       {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col gap-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col gap-4">
         {accountError && (
           <div role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
             {accountError} Check that the account data migration has been applied in Supabase.
           </div>
         )}
-
-        {/* Hero Notice */}
-        <div className="rounded-2xl bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/40 border border-indigo-500/20 p-5 sm:p-6 shadow-xl relative overflow-hidden">
-          <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-400 mb-2">
-                <Sparkles className="h-4 w-4" /> Client Showcase Demo
-              </div>
-              <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                Automated Invoice & Receipt Parsing to Google Sheets
-              </h1>
-              <p className="text-sm text-slate-300 max-w-2xl mt-1">
-                Eliminate manual data entry. Extract high-accuracy line items,
-                tax, invoice metadata with Gemini Flash, and stream
-                structured rows directly into client spreadsheets in 2 seconds.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
-              <button
-                onClick={() => handleLoadSample("vanguard")}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-medium text-xs sm:text-sm bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-white shadow-lg shadow-indigo-500/25 transition-all transform active:scale-95 cursor-pointer"
-              >
-                <Zap className="h-4 w-4 text-amber-300" />
-                <span>Sample 1: AI Agency Invoice</span>
-              </button>
-              <button
-                onClick={() => handleLoadSample("dell")}
-                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl font-medium text-xs sm:text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-all transform active:scale-95 cursor-pointer"
-              >
-                <FileText className="h-4 w-4 text-cyan-400" />
-                <span>Sample 2: Dell Hardware</span>
-              </button>
-            </div>
-          </div>
-        </div>
 
         {/* Split Screen Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -738,7 +633,7 @@ export default function Home() {
                     }
                   }}
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-2 border-dashed border-slate-700 hover:border-indigo-500/60 rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-all bg-slate-950/50 hover:bg-slate-800/30 group min-h-[320px]"
+                  className="border-2 border-dashed border-slate-700 hover:border-indigo-500/60 rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-all bg-slate-950/50 hover:bg-slate-800/30 group min-h-[260px]"
                 >
                   <div className="h-12 w-12 rounded-full bg-indigo-500/10 flex items-center justify-center text-indigo-400 mb-4 group-hover:scale-110 transition-transform">
                     <UploadCloud className="h-6 w-6" />
@@ -820,7 +715,7 @@ export default function Home() {
                     </button>
                   ) : (
                     <p className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-center text-xs text-slate-500">
-                      Review the saved fields on the right, or upload a new document.
+                      Upload an invoice or receipt to extract data.
                     </p>
                   )}
                 </div>
@@ -861,8 +756,8 @@ export default function Home() {
                       return (
                         <div key={`${uploadedFile.name}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2">
                           <span className="min-w-0 truncate text-xs text-slate-300">{uploadedFile.name}</span>
-                          <span className={`shrink-0 text-[11px] ${result?.status === "completed" ? "text-emerald-300" : result?.status === "failed" ? "text-rose-300" : "text-slate-500"}`}>
-                            {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : "Queued"}
+                          <span className={`shrink-0 text-[11px] ${result?.status === "completed" ? "text-emerald-300" : result?.status === "failed" ? "text-rose-300" : result?.status === "duplicate" ? "text-amber-300" : "text-slate-500"}`}>
+                            {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : result?.status === "duplicate" ? "Duplicate skipped" : "Queued"}
                           </span>
                         </div>
                       );
@@ -921,19 +816,6 @@ export default function Home() {
                 </div>
               )}
             </div>
-
-            {/* Quick Specs Card */}
-            <div className="bg-slate-900/60 border border-slate-800/80 rounded-xl p-4 text-xs text-slate-400 flex flex-col gap-2">
-              <span className="font-semibold text-slate-300 flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" /> Enterprise
-                Ready Pipeline
-              </span>
-              <p>
-                Uses Gemini Flash native structured JSON schema mode,
-                guaranteeing 100% type safety and eliminating regex parsing
-                errors.
-              </p>
-            </div>
           </div>
 
           {/* Center Column: Extracted Structured Data & Sync (5 cols) */}
@@ -943,11 +825,16 @@ export default function Home() {
                 <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-slate-200">
-                      2. Structured Intelligence & Google Sheets Sync
+                      Extracted Data & Export
                     </h2>
                     {extractedData && (
                       <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                         Ready to Export
+                      </span>
+                    )}
+                    {extractedData && isDuplicate && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-200 border border-amber-500/30">
+                        Possible Duplicate
                       </span>
                     )}
                   </div>
@@ -972,9 +859,7 @@ export default function Home() {
                       No Data Extracted Yet
                     </h3>
                     <p className="text-xs text-slate-500 max-w-sm mt-1">
-                      Load the sample invoice or upload your own file on the left,
-                      then click &quot;Extract Data with Gemini&quot; to see real-time
-                      structured outputs.
+                      Upload an invoice or receipt to extract data.
                     </p>
                   </div>
                 ) : (
@@ -1170,7 +1055,7 @@ export default function Home() {
                     ) : (
                       <>
                         <FileSpreadsheet className="h-4 w-4" />
-                        <span>{isGoogleConnected ? "🚀 Append Row to Google Sheet" : "Connect Google Sheets to Export"}</span>
+                        <span>{isGoogleConnected ? "Append Row to Google Sheet" : "Connect Google Sheets to Export"}</span>
                       </>
                     )}
                   </button>
@@ -1298,66 +1183,7 @@ export default function Home() {
             </section>
           </aside>
         </div>
-
-        {/* Technical Architecture Section */}
-        <div className="border border-slate-800 rounded-2xl bg-slate-900/40 p-6">
-          <h3 className="text-sm font-bold text-slate-200 uppercase tracking-wider mb-4 flex items-center gap-2">
-            <Zap className="h-4 w-4 text-amber-400" />
-            Under The Hood: 3-Step Serverless Architecture
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col gap-2">
-              <div className="text-xs font-mono text-indigo-400 font-semibold">
-                STEP 01
-              </div>
-              <h4 className="text-sm font-semibold text-white">
-                Multimodal Ingestion
-              </h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Accepts raw PDFs, PNGs, and scanned mobile photos. Preprocessed
-                in-memory with zero local file persistence for full privacy.
-              </p>
-            </div>
-
-            <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col gap-2">
-              <div className="text-xs font-mono text-cyan-400 font-semibold">
-                STEP 02
-              </div>
-              <h4 className="text-sm font-semibold text-white">
-                Gemini Flash Extraction
-              </h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Executes sub-2-second OCR and schema validation using structured
-                JSON output mode. Accurately extracts line items, tax, and currency.
-              </p>
-            </div>
-
-            <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-4 flex flex-col gap-2">
-              <div className="text-xs font-mono text-emerald-400 font-semibold">
-                STEP 03
-              </div>
-              <h4 className="text-sm font-semibold text-white">
-                Native Google Sheets API
-              </h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Next.js server-side proxy pushes payload directly to Google Apps
-                Script Web App, bypassing browser CORS and formatting the target
-                spreadsheet instantly.
-              </p>
-            </div>
-          </div>
-        </div>
       </main>
-
-      {/* Footer */}
-      <footer className="border-t border-slate-800 bg-slate-950 py-6 text-center text-xs text-slate-500">
-        <p>
-          DocuAI Portfolio Demo • Created by{" "}
-          <span className="text-slate-300 font-medium">Nick T.</span> for Upwork
-          Enterprise & Automation Clients
-        </p>
-      </footer>
 
       {/* Google Sheets Connection Modal */}
       {showSettings && (
@@ -1391,7 +1217,7 @@ export default function Home() {
                     <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
                     <div className="min-w-0">
                       <p className="font-semibold text-white">Your Google Sheet is ready</p>
-                      <p className="mt-1 text-xs leading-5 text-slate-400">DocuAI created a private invoice spreadsheet in your Google Drive. New exports append as rows in the Invoices tab.</p>
+                      <p className="mt-1 text-xs leading-5 text-slate-400">Exports are saved to the Invoices tab in this connected spreadsheet.</p>
                       <a href={sheetViewUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 underline-offset-4 hover:text-emerald-200 hover:underline">
                         Open my spreadsheet <ExternalLink className="h-3.5 w-3.5" />
                       </a>
@@ -1401,7 +1227,7 @@ export default function Home() {
               ) : (
                 <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
                   <p className="font-semibold text-white">One-time setup</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-400">Connect your Google account once. DocuAI will create a spreadsheet with the invoice columns and append each future export automatically.</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-400">Connect Google to create and update your invoice spreadsheet.</p>
                 </div>
               )}
 
@@ -1418,7 +1244,7 @@ export default function Home() {
                 {isGoogleConnected ? "Reconnect Google account" : "Create my Google Sheet"}
               </a>
 
-              <p className="text-center text-[11px] leading-5 text-slate-500">DocuAI can create and update only the spreadsheet it creates for you. It does not access other Drive files.</p>
+              <p className="text-center text-[11px] leading-5 text-slate-500">Access is limited to the spreadsheet created for DocuAI.</p>
             </div>
 
             <div className="flex items-center justify-end gap-3 border-t border-slate-800 pt-4">
