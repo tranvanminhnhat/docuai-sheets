@@ -504,8 +504,22 @@ export default function Home() {
     setIsDuplicate(Boolean(invoice.is_duplicate));
     setDuplicateOfId(invoice.duplicate_of_id || null);
     setApproveDuplicate(false);
-    setExtractedData(invoice.data);
-    setFile({ name: invoice.source_file_name, size: 0, type: "" });
+    const raw = invoice.data || {};
+    const itemsSum = Array.isArray(raw.items)
+      ? raw.items.reduce((sum, item) => sum + toFiniteNumber(item?.total, 0), 0)
+      : 0;
+    const normalized =
+      toFiniteNumber(raw.subtotal, 0) === 0 && itemsSum > 0
+        ? recalculateInvoiceTotals(raw)
+        : raw;
+    setExtractedData(normalized);
+    setFile({
+      name: invoice.source_file_name,
+      size: 0,
+      type: "",
+      status: invoice.status,
+      createdAt: invoice.created_at,
+    });
     setFilePreview(null);
     setBase64Data(null);
     setMimeType(null);
@@ -535,47 +549,47 @@ export default function Home() {
     : invoiceHistory;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100 font-sans">
+    <div className="min-h-screen flex flex-col bg-[var(--bg)] text-[var(--text-primary)] font-sans">
       {/* Top Header */}
-      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-              <FileSpreadsheet className="h-5 w-5 text-white" />
-            </div>
-            <div>
-              <span className="font-bold text-lg tracking-tight text-white">
-                DocuAI
-              </span>
-            </div>
+      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--bg)]/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]">
+              <FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+            <h1 className="text-[15px] font-medium tracking-tight text-[var(--text-primary)]">
+              DocuAI
+            </h1>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-2">
             {hasValidSheetViewUrl && (
               <a
                 href={sheetViewUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <span>Live Google Sheet</span>
-                <ExternalLink className="h-3.5 w-3.5" />
+                <span>Open Sheet</span>
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.5} />
               </a>
             )}
 
             <button
+              type="button"
               onClick={() => setShowSettings(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
-              <Settings className="h-3.5 w-3.5" />
+              <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span className="hidden sm:inline">Integration Setup</span>
             </button>
             <button
+              type="button"
               onClick={handleSignOut}
               aria-label="Sign out"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-700 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
@@ -583,25 +597,26 @@ export default function Home() {
       </header>
 
       {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col gap-4">
+      <main className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-4 px-4 py-5 sm:px-6">
         {accountError && (
-          <div role="alert" className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
+          <div role="alert" className="rounded-lg border border-[var(--warn-border)] bg-[var(--warn-soft)] px-4 py-3 text-sm text-[var(--warn-text)]">
             {accountError} Check that the account data migration has been applied in Supabase.
           </div>
         )}
 
-        {/* Split Screen Workspace */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Document Upload & Preview (4 cols) */}
-          <div className="lg:col-span-4 flex flex-col gap-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-indigo-400" />
-                  1. Source Document
+        {/* Full-Height 3-Pane Workspace */}
+        <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+          {/* Left Column: Document Upload, Preview & Saved Record Info (3 cols) */}
+          <div className="flex flex-col lg:col-span-3">
+            <div className="flex h-full min-h-[540px] flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="mb-4 flex items-center justify-between border-b border-[var(--border)] pb-3">
+                <h2 className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                  <FileText className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                  Source document
                 </h2>
                 {file && (
                   <button
+                    type="button"
                     onClick={() => {
                       setFile(null);
                       setFilePreview(null);
@@ -612,7 +627,7 @@ export default function Home() {
                       setExtractError(null);
                       clearSyncStatus();
                     }}
-                    className="text-xs text-slate-400 hover:text-rose-400 transition-colors"
+                    className="rounded px-1.5 py-0.5 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Clear
                   </button>
@@ -633,22 +648,22 @@ export default function Home() {
                     }
                   }}
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-2 border-dashed border-slate-700 hover:border-indigo-500/60 rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-all bg-slate-950/50 hover:bg-slate-800/30 group min-h-[260px]"
+                  className="group flex flex-1 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--surface-input)] p-6 text-center transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--surface-raised)]"
                 >
-                  <div className="h-12 w-12 rounded-full bg-indigo-500/10 flex items-center justify-center text-indigo-400 mb-4 group-hover:scale-110 transition-transform">
-                    <UploadCloud className="h-6 w-6" />
+                  <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]">
+                    <UploadCloud className="h-5 w-5" strokeWidth={1.5} />
                   </div>
-                  <p className="text-sm font-medium text-slate-200 mb-1">
-                    Drag & drop one or thousands of invoices here
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    Drop invoices or browse files
                   </p>
-                  <p className="text-xs text-slate-500 mb-4">
-                    Supports JPG, PNG, WEBP, or PDF (max 4 MB)
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">
+                    JPG, PNG, WEBP, or PDF up to 4 MB
                   </p>
                   <button
                     type="button"
-                    className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition-colors"
+                    className="mt-4 rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-white/[0.06]"
                   >
-                    Browse Files
+                    Browse files
                   </button>
                   <input
                     ref={fileInputRef}
@@ -666,65 +681,65 @@ export default function Home() {
                   />
                 </div>
               ) : filePreview ? (
-                <div className="flex flex-col gap-3">
-                  <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 max-h-[380px] flex items-center justify-center p-2">
-                    {filePreview && mimeType === "application/pdf" ? (
+                <div className="flex flex-1 flex-col gap-3">
+                  <div className="relative flex flex-1 items-center justify-center overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-2">
+                    {mimeType === "application/pdf" ? (
                       <iframe
                         src={filePreview}
                         title="Uploaded PDF Invoice"
-                        className="w-full h-[360px] rounded bg-white"
+                        className="h-[380px] w-full rounded bg-white"
                       />
-                    ) : filePreview ? (
+                    ) : (
                       <img
                         src={filePreview}
                         alt="Uploaded Invoice"
-                        className="max-h-[360px] w-auto object-contain rounded shadow"
+                        className="max-h-[380px] w-auto rounded object-contain"
                       />
-                    ) : null}
+                    )}
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-400 px-1">
-                    <span className="truncate max-w-[200px] font-medium text-slate-300">
+                  <div className="flex items-center justify-between gap-2 px-1 text-xs">
+                    <span className="min-w-0 truncate font-medium text-[var(--text-secondary)]">
                       {file?.name || "Document"}
                     </span>
-                    <span>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                       {file?.size
                         ? `${(file.size / 1024).toFixed(1)} KB`
                         : "Ready"}
                     </span>
                   </div>
 
-                  {/* Extract Button */}
                   {base64Data ? (
                     <button
+                      type="button"
                       onClick={handleExtract}
                       disabled={isExtracting}
-                      className="w-full mt-2 py-3 px-4 rounded-xl font-semibold text-sm bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[var(--text-primary)] px-4 text-sm font-medium text-[#0c0d0e] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isExtracting ? (
                         <>
-                          <RefreshCw className="h-4 w-4 animate-spin text-white" />
+                          <RefreshCw className="h-4 w-4 animate-spin" />
                           <span>Processing...</span>
                         </>
                       ) : (
                         <>
-                          <Sparkles className="h-4 w-4 text-amber-300" />
+                          <Zap className="h-4 w-4" strokeWidth={1.75} />
                           <span>Extract Data with Gemini</span>
                         </>
                       )}
                     </button>
                   ) : (
-                    <p className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-center text-xs text-slate-500">
-                      Upload an invoice or receipt to extract data.
+                    <p className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-3 text-center text-xs text-[var(--text-muted)]">
+                      Upload a new invoice to extract again
                     </p>
                   )}
                 </div>
               ) : batchFiles.length > 0 ? (
-                <div className="flex flex-col gap-3">
-                  <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3">
+                <div className="flex flex-1 flex-col gap-3">
+                  <div className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3.5 py-2.5">
                     <div>
-                      <p className="text-sm font-semibold text-slate-100">{batchFiles.length} invoices queued</p>
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="text-sm font-medium text-[var(--text-primary)]">{batchFiles.length} invoices queued</p>
+                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                         {batchProgress.completed} completed · {batchProgress.failed} failed
                       </p>
                     </div>
@@ -735,40 +750,40 @@ export default function Home() {
                         setBatchResults([]);
                         setBatchProgress({ completed: 0, failed: 0, total: 0 });
                       }}
-                      className="text-xs text-slate-400 hover:text-rose-400"
+                      className="rounded px-1.5 py-0.5 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--danger-text)]"
                     >
                       Clear batch
                     </button>
                   </div>
 
                   {batchProgress.total > 0 && (
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-raised)]">
                       <div
-                        className="h-full bg-indigo-500 transition-all"
+                        className="h-full bg-[var(--accent)] transition-opacity"
                         style={{ width: `${((batchProgress.completed + batchProgress.failed) / batchProgress.total) * 100}%` }}
                       />
                     </div>
                   )}
 
-                  <div className="max-h-[300px] space-y-2 overflow-y-auto">
+                  <div className="max-h-[320px] flex-1 space-y-1.5 overflow-y-auto pr-1">
                     {batchFiles.slice(0, 100).map((uploadedFile, index) => {
                       const result = batchResults.find((item) => item.name === uploadedFile.name);
                       return (
-                        <div key={`${uploadedFile.name}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2">
-                          <span className="min-w-0 truncate text-xs text-slate-300">{uploadedFile.name}</span>
-                          <span className={`shrink-0 text-[11px] ${result?.status === "completed" ? "text-emerald-300" : result?.status === "failed" ? "text-rose-300" : result?.status === "duplicate" ? "text-amber-300" : "text-slate-500"}`}>
+                        <div key={`${uploadedFile.name}-${index}`} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2">
+                          <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">{uploadedFile.name}</span>
+                          <span className={`shrink-0 text-[11px] font-medium ${result?.status === "completed" ? "text-[var(--accent-text)]" : result?.status === "failed" ? "text-[var(--danger-text)]" : result?.status === "duplicate" ? "text-[var(--warn-text)]" : "text-[var(--text-muted)]"}`}>
                             {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : result?.status === "duplicate" ? "Duplicate skipped" : "Queued"}
                           </span>
                         </div>
                       );
                     })}
                     {batchFiles.length > 100 && (
-                      <p className="text-center text-xs text-slate-500">+{batchFiles.length - 100} more files</p>
+                      <p className="text-center font-mono text-xs text-[var(--text-muted)]">+{batchFiles.length - 100} more files</p>
                     )}
                   </div>
 
                   {batchResults.length > 0 && batchResults.some((result) => result.status === "failed") && (
-                    <p className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                    <p className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger-text)]">
                       {batchResults.filter((result) => result.status === "failed").length} file(s) failed. Keep the files and retry extraction.
                     </p>
                   )}
@@ -777,9 +792,9 @@ export default function Home() {
                     type="button"
                     onClick={handleBatchExtract}
                     disabled={isBatchProcessing}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-[var(--text-primary)] px-4 text-sm font-medium text-[#0c0d0e] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {isBatchProcessing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4 text-amber-300" />}
+                    {isBatchProcessing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" strokeWidth={1.75} />}
                     {isBatchProcessing ? "Processing batch..." : "Extract all invoices"}
                   </button>
 
@@ -788,29 +803,101 @@ export default function Home() {
                       type="button"
                       onClick={handleBatchSyncToSheet}
                       disabled={isSyncing}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-200 transition hover:bg-emerald-500/15 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {isSyncing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" />}
+                      {isSyncing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileSpreadsheet className="h-4 w-4" strokeWidth={1.5} />}
                       {isSyncing ? "Exporting batch..." : "Export completed rows to Sheets"}
                     </button>
                   )}
                 </div>
-              ) : null}
+              ) : (
+                <div className="flex flex-1 flex-col justify-between gap-4">
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-4">
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)]">
+                        <FileText className="h-4 w-4" strokeWidth={1.5} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-[var(--text-primary)]">
+                          {file?.name || "Saved invoice"}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          Loaded from history (original file not stored)
+                        </p>
+                      </div>
+                    </div>
+                    <dl className="mt-4 space-y-2 border-t border-[var(--border)] pt-3 text-xs">
+                      <div className="flex items-center justify-between">
+                        <dt className="text-[var(--text-muted)]">Status</dt>
+                        <dd className={`font-medium ${file?.status === "exported" ? "text-[var(--accent-text)]" : "text-[var(--warn-text)]"}`}>
+                          {file?.status === "exported" ? "Exported" : "Saved"}
+                        </dd>
+                      </div>
+                      {file?.createdAt && (
+                        <div className="flex items-center justify-between">
+                          <dt className="text-[var(--text-muted)]">Saved</dt>
+                          <dd className="font-mono tabular-nums text-[var(--text-secondary)]">
+                            {new Date(file.createdAt).toLocaleDateString()}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
+                  </div>
+
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (e.dataTransfer.files?.length) {
+                        if (e.dataTransfer.files.length === 1) {
+                          processUploadedFile(e.dataTransfer.files[0]);
+                        } else {
+                          processBatchFiles(e.dataTransfer.files);
+                        }
+                      }
+                    }}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="flex flex-1 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--surface-input)] p-5 text-center transition-colors hover:border-[var(--accent-border)] hover:bg-[var(--surface-raised)]"
+                  >
+                    <UploadCloud className="mb-2 h-5 w-5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <p className="text-xs font-medium text-[var(--text-secondary)]">
+                      Upload new invoice
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      Drop or click to browse
+                    </p>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*,application/pdf"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.length === 1) {
+                          processUploadedFile(e.target.files[0]);
+                        } else if (e.target.files?.length > 1) {
+                          processBatchFiles(e.target.files);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Status Indicator */}
               {isExtracting && (
-                <div className="mt-4 p-3 rounded-xl bg-indigo-950/40 border border-indigo-800/50 text-xs text-indigo-300 flex items-center gap-2 animate-pulse">
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin flex-shrink-0" />
+                <div className="mt-3 flex items-center gap-2 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-raised)] p-3 text-xs text-[var(--text-secondary)]">
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
                   <span>{extractStep}</span>
                 </div>
               )}
 
               {/* Error Message */}
               {extractError && (
-                <div className="mt-4 p-3 rounded-xl bg-rose-950/40 border border-rose-800/50 text-xs text-rose-300 flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                <div className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger-text)]">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.5} />
                   <div>
-                    <p className="font-semibold">Extraction Failed</p>
+                    <p className="font-medium">Extraction failed</p>
                     <p className="mt-0.5">{extractError}</p>
                   </div>
                 </div>
@@ -818,22 +905,22 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Center Column: Extracted Structured Data & Sync (5 cols) */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm min-h-[480px] flex flex-col justify-between">
+          {/* Center Column: Extracted Structured Data & Sync (6 cols) */}
+          <div className="flex flex-col lg:col-span-6">
+            <div className="flex h-full min-h-[540px] flex-col justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
               <div>
-                <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-slate-200">
-                      Extracted Data & Export
+                <div className="mb-4 flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-medium text-[var(--text-primary)]">
+                      Extracted data
                     </h2>
                     {extractedData && (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                      <span className="rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
                         Ready to Export
                       </span>
                     )}
                     {extractedData && isDuplicate && (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-200 border border-amber-500/30">
+                      <span className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--warn-text)]">
                         Possible Duplicate
                       </span>
                     )}
@@ -841,33 +928,34 @@ export default function Home() {
 
                   {extractedData && (
                     <button
+                      type="button"
                       onClick={handleAddItem}
-                      className="inline-flex items-center gap-1 text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                     >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Add Row</span>
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Add row</span>
                     </button>
                   )}
                 </div>
 
                 {!extractedData ? (
-                  <div className="flex flex-col items-center justify-center py-20 text-center px-4">
-                    <div className="h-16 w-16 rounded-2xl bg-slate-800/50 border border-slate-700/50 flex items-center justify-center text-slate-500 mb-4">
-                      <FileSpreadsheet className="h-8 w-8" />
+                  <div className="flex flex-col items-center justify-center px-4 py-28 text-center">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-input)] text-[var(--text-muted)]">
+                      <FileSpreadsheet className="h-6 w-6" strokeWidth={1.5} />
                     </div>
-                    <h3 className="text-base font-semibold text-slate-300">
-                      No Data Extracted Yet
+                    <h3 className="text-sm font-medium text-[var(--text-primary)]">
+                      No data extracted yet
                     </h3>
-                    <p className="text-xs text-slate-500 max-w-sm mt-1">
-                      Upload an invoice or receipt to extract data.
+                    <p className="mt-1 max-w-xs text-xs text-[var(--text-muted)]">
+                      Upload an invoice or select one from history to review and export.
                     </p>
                   </div>
                 ) : (
-                  <div className="flex flex-col gap-5">
+                  <div className="flex flex-col gap-4">
                     {/* Key Metadata Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                      <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
-                        <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-3">
+                        <label className="mb-1 block whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)]">
                           Vendor Name
                         </label>
                         <input
@@ -876,12 +964,12 @@ export default function Home() {
                           onChange={(e) =>
                             handleUpdateMetadata("vendorName", e.target.value)
                           }
-                          className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
+                          className="w-full rounded bg-transparent text-sm font-medium text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
 
-                      <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
-                        <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
+                      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-3">
+                        <label className="mb-1 block whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)]">
                           Invoice #
                         </label>
                         <input
@@ -890,13 +978,13 @@ export default function Home() {
                           onChange={(e) =>
                             handleUpdateMetadata("invoiceNumber", e.target.value)
                           }
-                          className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
+                          className="w-full rounded bg-transparent font-mono text-sm font-medium tabular-nums text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
 
-                      <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
-                        <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                          Invoice Date
+                      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-3">
+                        <label className="mb-1 block whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)]">
+                          Invoice date
                         </label>
                         <input
                           type="text"
@@ -904,13 +992,13 @@ export default function Home() {
                           onChange={(e) =>
                             handleUpdateMetadata("invoiceDate", e.target.value)
                           }
-                          className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
+                          className="w-full rounded bg-transparent font-mono text-sm font-medium tabular-nums text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
 
-                      <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-2.5">
-                        <label className="text-[10px] uppercase font-bold text-slate-400 block mb-1">
-                          Payment Method
+                      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-3">
+                        <label className="mb-1 block whitespace-nowrap text-[11px] font-medium text-[var(--text-muted)]">
+                          Payment method
                         </label>
                         <input
                           type="text"
@@ -919,31 +1007,31 @@ export default function Home() {
                           onChange={(e) =>
                             handleUpdateMetadata("paymentMethod", e.target.value)
                           }
-                          className="w-full bg-transparent text-xs font-semibold text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
+                          className="w-full rounded bg-transparent text-sm font-medium text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
                     </div>
 
                     {/* Line Items Table */}
-                    <div className="border border-slate-800 rounded-xl overflow-hidden bg-slate-950/40">
-                      <div className="max-h-[220px] overflow-y-auto">
+                    <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-input)]">
+                      <div className="max-h-[260px] overflow-y-auto">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-800/80 text-slate-300 sticky top-0 uppercase text-[10px] font-semibold tracking-wider">
+                          <thead className="sticky top-0 border-b border-[var(--border)] bg-[var(--surface-raised)] text-[11px] font-medium text-[var(--text-secondary)]">
                             <tr>
-                              <th className="py-2 px-3">Description</th>
-                              <th className="py-2 px-2 text-center w-14">Qty</th>
-                              <th className="py-2 px-2 text-right w-24">Price</th>
-                              <th className="py-2 px-2 text-right w-24">Total</th>
-                              <th className="py-2 px-2 w-8"></th>
+                              <th className="px-3 py-2.5">Description</th>
+                              <th className="w-16 px-2 py-2.5 text-center">Qty</th>
+                              <th className="w-24 px-2 py-2.5 text-right">Price</th>
+                              <th className="w-28 px-2 py-2.5 text-right">Total</th>
+                              <th className="w-9 px-2 py-2.5"><span className="sr-only">Actions</span></th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-800/60">
+                          <tbody className="divide-y divide-[var(--border)]">
                             {extractedData.items?.map((item, idx) => (
                               <tr
                                 key={idx}
-                                className="hover:bg-slate-800/30 transition-colors"
+                                className="transition-colors hover:bg-white/[0.02]"
                               >
-                                <td className="py-2 px-3">
+                                <td className="px-3 py-2.5">
                                   <input
                                     type="text"
                                     value={item.description || ""}
@@ -954,10 +1042,10 @@ export default function Home() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-full bg-transparent text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded px-1"
+                                    className="w-full rounded bg-transparent px-1 text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
                                   />
                                 </td>
-                                <td className="py-2 px-2 text-center">
+                                <td className="px-2 py-2.5 text-center">
                                   <input
                                     type="number"
                                     value={item.quantity ?? 1}
@@ -968,10 +1056,10 @@ export default function Home() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-12 bg-transparent text-center text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded"
+                                    className="w-12 rounded bg-transparent text-center font-mono tabular-nums text-[var(--text-secondary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
                                   />
                                 </td>
-                                <td className="py-2 px-2 text-right">
+                                <td className="px-2 py-2.5 text-right">
                                   <input
                                     type="number"
                                     step="0.01"
@@ -983,18 +1071,20 @@ export default function Home() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-20 bg-transparent text-right text-slate-300 focus:outline-none focus:ring-1 focus:ring-indigo-500 rounded"
+                                    className="w-20 rounded bg-transparent text-right font-mono tabular-nums text-[var(--text-secondary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
                                   />
                                 </td>
-                                <td className="py-2 px-2 text-right font-medium text-emerald-400">
-                                  ${parseFloat(item.total || 0).toFixed(2)}
+                                <td className="px-2 py-2.5 text-right font-mono font-medium tabular-nums text-[var(--text-primary)]">
+                                  ${toFiniteNumber(item.total, 0).toFixed(2)}
                                 </td>
-                                <td className="py-2 px-1 text-center">
+                                <td className="px-2 py-2.5 text-center">
                                   <button
+                                    type="button"
+                                    aria-label={`Delete item ${idx + 1}`}
                                     onClick={() => handleDeleteItem(idx)}
-                                    className="text-slate-500 hover:text-rose-400 transition-colors"
+                                    className="rounded p-1 text-[var(--text-muted)] transition-colors hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                                   </button>
                                 </td>
                               </tr>
@@ -1005,31 +1095,32 @@ export default function Home() {
                     </div>
 
                     {/* Financial Totals Row */}
-                    <div className="flex flex-wrap items-center justify-between bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-xs gap-3">
-                      <div className="flex flex-wrap items-center gap-4 text-slate-400">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-4 py-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-5 text-[var(--text-secondary)]">
                         <div>
-                          Subtotal:{" "}
-                          <span className="text-slate-200 font-semibold">
+                          Subtotal{" "}
+                          <span className="ml-1 font-mono font-medium tabular-nums text-[var(--text-primary)]">
                             ${toFiniteNumber(extractedData.subtotal, 0).toFixed(2)}
                           </span>
                         </div>
                         <label className="flex items-center gap-1.5">
-                          <span>Tax: $</span>
+                          <span>Tax</span>
+                          <span className="font-mono text-[var(--text-muted)]">$</span>
                           <input
                             type="number"
                             step="0.01"
                             value={extractedData.tax ?? 0}
                             onChange={(e) => handleTaxChange(e.target.value)}
-                            className="w-20 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-right text-slate-200 font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                            className="w-20 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
                           />
                         </label>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <span className="text-slate-400 uppercase text-[10px] font-bold">
-                          Total Amount:
+                      <div className="flex items-baseline gap-2.5">
+                        <span className="text-xs font-medium text-[var(--text-secondary)]">
+                          Total
                         </span>
-                        <span className="text-base font-bold text-emerald-400">
+                        <span className="font-mono text-lg font-medium tabular-nums text-[var(--accent-text)]">
                           {extractedData.currency || "$"}
                           {toFiniteNumber(extractedData.totalAmount, 0).toFixed(2)}
                         </span>
@@ -1041,20 +1132,21 @@ export default function Home() {
 
               {/* Action Bottom Section */}
               {extractedData && (
-                <div className="mt-6 pt-4 border-t border-slate-800 flex flex-col gap-3">
+                <div className="mt-5 flex flex-col gap-3 border-t border-[var(--border)] pt-4">
                   <button
+                    type="button"
                     onClick={isGoogleConnected ? handleSyncToSheet : () => setShowSettings(true)}
                     disabled={isSyncing || !invoiceId}
-                    className="w-full py-3.5 px-6 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-lg shadow-emerald-500/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-6 text-sm font-medium text-[#062118] transition-colors hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isSyncing ? (
                       <>
-                        <RefreshCw className="h-4 w-4 animate-spin text-white" />
+                        <RefreshCw className="h-4 w-4 animate-spin" />
                         <span>Syncing to Google Sheets...</span>
                       </>
                     ) : (
                       <>
-                        <FileSpreadsheet className="h-4 w-4" />
+                        <FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />
                         <span>{isGoogleConnected ? "Append Row to Google Sheet" : "Connect Google Sheets to Export"}</span>
                       </>
                     )}
@@ -1062,14 +1154,11 @@ export default function Home() {
 
                   {/* Sync Success Banner */}
                   {syncSuccess && (
-                    <div className="p-3.5 rounded-xl bg-emerald-950/40 border border-emerald-800/60 text-xs text-emerald-300 flex items-center justify-between animate-fadeIn">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3 text-xs text-[var(--accent-text)]">
                       <div className="flex items-center gap-2">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.5} />
                         <span>
-                          <strong>
-                            {syncMessage || "Row appended successfully!"}
-                          </strong>{" "}
-                          The Google Sheet has been updated in real-time.
+                          <strong>{syncMessage || "Row appended successfully!"}</strong>
                         </span>
                       </div>
                       {hasValidSheetViewUrl && (
@@ -1077,9 +1166,9 @@ export default function Home() {
                           href={sheetViewUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 font-semibold underline text-emerald-200 hover:text-white"
+                          className="inline-flex shrink-0 items-center gap-1 font-medium underline underline-offset-2 hover:text-white"
                         >
-                          Check Sheet <ArrowRight className="h-3 w-3" />
+                          Open Sheet <ArrowRight className="h-3 w-3" />
                         </a>
                       )}
                     </div>
@@ -1087,16 +1176,17 @@ export default function Home() {
 
                   {/* Sync Error Banner */}
                   {syncError && (
-                    <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60 text-xs text-rose-300 flex items-start gap-2">
-                      <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger-text)]">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.5} />
                       <div>
-                        <p className="font-semibold">Sync Failed</p>
+                        <p className="font-medium">Export failed</p>
                         <p className="mt-0.5">{syncError}</p>
                         <button
+                          type="button"
                           onClick={() => setShowSettings(true)}
-                          className="underline mt-1 font-medium text-rose-200 hover:text-white"
+                          className="mt-1 font-medium underline underline-offset-2 hover:text-white"
                         >
-                          Open Integration Setup to connect Google Sheets
+                          Open Integration Setup
                         </button>
                       </div>
                     </div>
@@ -1107,20 +1197,17 @@ export default function Home() {
           </div>
 
           {/* Right Sidebar: Searchable Invoice History (3 cols) */}
-          <aside className="lg:col-span-3 lg:sticky lg:top-24 lg:self-start" aria-labelledby="invoice-history-title">
-            <section className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 shadow-sm">
-              <div className="border-b border-slate-800 px-4 py-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-400/20 bg-indigo-400/10 text-indigo-300">
-                      <History className="h-4 w-4" />
-                    </span>
-                    <div>
-                      <h2 id="invoice-history-title" className="text-sm font-semibold text-white">Invoice history</h2>
-                      <p className="text-[11px] text-slate-500">{invoiceHistory.length} saved records</p>
-                    </div>
+          <aside className="flex flex-col lg:col-span-3" aria-labelledby="invoice-history-title">
+            <section className="flex h-full min-h-[540px] flex-col overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)]">
+              <div className="border-b border-[var(--border)] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <h2 id="invoice-history-title" className="text-sm font-medium text-[var(--text-primary)]">
+                      Invoice history
+                    </h2>
                   </div>
-                  <span className="rounded-full border border-slate-700 bg-slate-950/60 px-2 py-1 text-[10px] font-medium text-slate-400">
+                  <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
                     {filteredInvoiceHistory.length}
                   </span>
                 </div>
@@ -1128,55 +1215,62 @@ export default function Home() {
                 <label className="mt-3 block">
                   <span className="sr-only">Search invoice history</span>
                   <span className="relative block">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" strokeWidth={1.5} />
                     <input
                       type="search"
                       value={historySearch}
                       onChange={(event) => setHistorySearch(event.target.value)}
-                      placeholder="Search vendor, invoice, status..."
-                      className="h-10 w-full rounded-lg border border-slate-700 bg-slate-950/70 pl-9 pr-3 text-xs text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-indigo-500/70 focus:ring-2 focus:ring-indigo-500/20"
+                      placeholder="Search"
+                      className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-input)] pl-8 pr-3 text-xs text-[var(--text-primary)] outline-none transition-colors placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
                     />
                   </span>
                 </label>
               </div>
 
-              <div className="h-[calc(100vh-15rem)] min-h-[420px] max-h-[620px] overflow-y-auto overscroll-contain">
+              <div className="max-h-[520px] flex-1 overflow-y-auto overscroll-contain">
                 {filteredInvoiceHistory.length === 0 ? (
-                  <div className="px-4 py-8 text-center">
-                    <p className="text-xs text-slate-500">
-                      {normalizedHistorySearch ? "No invoices match this search." : "No invoice history yet."}
+                  <div className="px-4 py-10 text-center">
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {normalizedHistorySearch ? "No invoices match this search" : "No invoice history yet"}
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-800/80">
-                    {filteredInvoiceHistory.map((invoice) => (
-                      <button
-                        key={invoice.id}
-                        type="button"
-                        onClick={() => handleLoadInvoice(invoice)}
-                        className="block w-full px-4 py-3 text-left transition hover:bg-slate-800/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-400"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="min-w-0 truncate text-xs font-semibold text-slate-100">
-                            {invoice.data?.vendorName || invoice.source_file_name || "Invoice"}
+                  <div className="divide-y divide-[var(--border)]">
+                    {filteredInvoiceHistory.map((invoice) => {
+                      const isSelected = invoiceId === invoice.id;
+                      return (
+                        <button
+                          key={invoice.id}
+                          type="button"
+                          onClick={() => handleLoadInvoice(invoice)}
+                          className={`block w-full border-l-2 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] ${
+                            isSelected
+                              ? "border-l-[var(--accent)] bg-[var(--surface-raised)]"
+                              : "border-l-transparent hover:bg-white/[0.03]"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
+                              {invoice.data?.vendorName || invoice.source_file_name || "Invoice"}
+                            </p>
+                            <span className={`shrink-0 text-[11px] font-medium ${invoice.status === "exported" ? "text-[var(--accent-text)]" : "text-[var(--warn-text)]"}`}>
+                              {invoice.status === "exported" ? "Exported" : "Saved"}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--text-secondary)]">
+                            {invoice.data?.invoiceNumber || "No invoice #"}
                           </p>
-                          <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${invoice.status === "exported" ? "bg-emerald-500/10 text-emerald-300" : "bg-amber-500/10 text-amber-200"}`}>
-                            {invoice.status === "exported" ? "Exported" : "Saved"}
-                          </span>
-                        </div>
-                        <p className="mt-1 truncate text-[11px] text-slate-500">
-                          {invoice.data?.invoiceNumber || "No invoice number"}
-                        </p>
-                        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                          <span className="truncate text-slate-500">
-                            {invoice.data?.invoiceDate || new Date(invoice.created_at).toLocaleDateString()}
-                          </span>
-                          <span className="shrink-0 font-semibold text-slate-200">
-                            {invoice.data?.currency || ""}{toFiniteNumber(invoice.data?.totalAmount, 0).toFixed(2)}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
+                          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="truncate font-mono tabular-nums text-[var(--text-muted)]">
+                              {invoice.data?.invoiceDate || new Date(invoice.created_at).toLocaleDateString()}
+                            </span>
+                            <span className="shrink-0 font-mono font-medium tabular-nums text-[var(--text-primary)]">
+                              {invoice.data?.currency || "$"}{toFiniteNumber(invoice.data?.totalAmount, 0).toFixed(2)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1187,73 +1281,66 @@ export default function Home() {
 
       {/* Google Sheets Connection Modal */}
       {showSettings && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 shadow-2xl flex flex-col gap-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Settings className="h-5 w-5 text-indigo-400" />
-                <h3 className="font-bold text-base text-white">
-                  Google Sheets Integration
-                </h3>
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="flex w-full max-w-md flex-col gap-5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-6">
+            <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+              <h3 className="flex items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+                <FileSpreadsheet className="h-4 w-4 text-[var(--accent-text)]" strokeWidth={1.5} />
+                Google Sheets integration
+              </h3>
               <button
+                type="button"
+                aria-label="Close modal"
                 onClick={() => setShowSettings(false)}
-                className="text-slate-400 hover:text-white text-sm"
+                className="rounded px-2 py-1 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
               >
-                ✕
+                Close
               </button>
             </div>
 
-            <div className="flex flex-col gap-4 text-sm text-slate-300">
+            <div className="flex flex-col gap-4 text-sm text-[var(--text-secondary)]">
               {connectionNotice && (
-                <p role="status" className={`rounded-xl border p-3 text-xs leading-5 ${connectionNotice.startsWith("Google Sheets is connected") ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-amber-500/30 bg-amber-500/10 text-amber-100"}`}>
+                <p role="status" className={`rounded-lg border p-3 text-xs leading-5 ${connectionNotice.startsWith("Google Sheets is connected") ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]" : "border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]"}`}>
                   {connectionNotice}
                 </p>
               )}
 
               {isGoogleConnected ? (
-                <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
+                <div className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] p-4">
                   <div className="flex items-start gap-3">
-                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" strokeWidth={1.5} />
                     <div className="min-w-0">
-                      <p className="font-semibold text-white">Your Google Sheet is ready</p>
-                      <p className="mt-1 text-xs leading-5 text-slate-400">Exports are saved to the Invoices tab in this connected spreadsheet.</p>
-                      <a href={sheetViewUrl} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300 underline-offset-4 hover:text-emerald-200 hover:underline">
-                        Open my spreadsheet <ExternalLink className="h-3.5 w-3.5" />
+                      <p className="text-sm font-medium text-[var(--text-primary)]">Connected</p>
+                      <p className="mt-0.5 text-xs text-[var(--text-secondary)]">Exports append to the Invoices tab.</p>
+                      <a href={sheetViewUrl} target="_blank" rel="noreferrer" className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-text)] underline-offset-4 hover:underline">
+                        Open spreadsheet <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     </div>
                   </div>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-4">
-                  <p className="font-semibold text-white">One-time setup</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-400">Connect Google to create and update your invoice spreadsheet.</p>
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-4">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">Connect once</p>
+                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">Creates a dedicated spreadsheet for this account.</p>
                 </div>
               )}
 
               <a
                 href="/api/google/connect"
-                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-white px-4 text-sm font-semibold text-slate-900 shadow-lg transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--text-primary)] px-4 text-sm font-medium text-[#0c0d0e] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5">
+                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4">
                   <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.75 3.27-8.1Z" />
                   <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z" />
                   <path fill="#FBBC05" d="M5.84 14.11a6.6 6.6 0 0 1 0-4.22V7.05H2.15a11 11 0 0 0 0 9.9l3.69-2.84Z" />
                   <path fill="#EA4335" d="M12 4.36c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.09 14.97 0 12 0A11 11 0 0 0 2.15 7.05l3.69 2.84C6.71 7.29 9.14 4.36 12 4.36Z" />
                 </svg>
-                {isGoogleConnected ? "Reconnect Google account" : "Create my Google Sheet"}
+                {isGoogleConnected ? "Reconnect Google account" : "Connect Google Sheets"}
               </a>
 
-              <p className="text-center text-[11px] leading-5 text-slate-500">Access is limited to the spreadsheet created for DocuAI.</p>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 border-t border-slate-800 pt-4">
-              <button
-                onClick={() => setShowSettings(false)}
-                className="min-h-10 rounded-xl px-4 text-xs font-medium text-slate-400 transition-colors hover:text-white"
-              >
-                Done
-              </button>
+              <p className="text-center text-[11px] text-[var(--text-muted)]">
+                Scoped to the spreadsheet created by DocuAI (`drive.file`).
+              </p>
             </div>
           </div>
         </div>

@@ -12,9 +12,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "DocuAI — Invoice to Google Sheets Autonomous Pipeline",
+  title: "DocuAI — Invoice Extraction & Google Sheets Sync",
   description:
-    "AI-powered document intelligence extracting structured invoice and receipt data using Gemini 2.5 Flash and syncing directly to Google Sheets in real-time.",
+    "Extract structured invoice and receipt data from PDFs and images, review line items, and export directly to Google Sheets.",
 };
 
 export default function RootLayout({ children }) {
@@ -23,7 +23,7 @@ export default function RootLayout({ children }) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-slate-950 text-slate-100 selection:bg-indigo-500 selection:text-white">
+      <body className="min-h-full flex flex-col bg-[var(--bg)] text-[var(--text-primary)] selection:bg-emerald-500/30 selection:text-white">
         {children}
       </body>
     </html>
