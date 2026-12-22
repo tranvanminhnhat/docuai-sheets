@@ -53,6 +53,15 @@ export default function LoginPage() {
 
         <h2 className="sr-only">Account credentials</h2>
         <AuthForm configured={configured} />
+
+        <div className="mt-6 flex items-center justify-center gap-4 border-t border-[var(--border)] pt-4 text-xs text-[var(--text-muted)]">
+          <Link href="/privacy" className="hover:text-[var(--text-primary)] underline-offset-4 hover:underline">
+            Privacy
+          </Link>
+          <Link href="/terms" className="hover:text-[var(--text-primary)] underline-offset-4 hover:underline">
+            Terms
+          </Link>
+        </div>
       </section>
     </main>
   );

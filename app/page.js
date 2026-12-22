@@ -113,18 +113,27 @@ export default function Home() {
   const [accountError, setAccountError] = useState("");
   const [invoiceHistory, setInvoiceHistory] = useState([]);
   const [historySearch, setHistorySearch] = useState("");
+  const [billing, setBilling] = useState(null);
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState("");
+  const [upgradeSubmitting, setUpgradeSubmitting] = useState(false);
+  const [upgradeNotice, setUpgradeNotice] = useState("");
+  const [upgradeError, setUpgradeError] = useState("");
 
   const fileInputRef = useRef(null);
   const hasValidSheetViewUrl = isValidHttpUrl(sheetViewUrl);
 
   useEffect(() => {
-    if (!confirmDialog) return;
+    if (!confirmDialog && !showUpgradeModal) return;
     const handleKeyDown = (event) => {
-      if (event.key === "Escape") setConfirmDialog(null);
+      if (event.key === "Escape") {
+        setConfirmDialog(null);
+        setShowUpgradeModal(false);
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [confirmDialog]);
+  }, [confirmDialog, showUpgradeModal]);
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -146,9 +155,10 @@ export default function Home() {
 
     const loadAccountData = async () => {
       try {
-        const [settingsResponse, invoicesResponse] = await Promise.all([
+        const [settingsResponse, invoicesResponse, billingResponse] = await Promise.all([
           fetch("/api/settings"),
           fetch("/api/invoices"),
+          fetch("/api/billing"),
         ]);
         const settingsJson = await settingsResponse.json();
         const invoicesJson = await invoicesResponse.json();
@@ -159,6 +169,11 @@ export default function Home() {
         setSheetViewUrl(settingsJson.settings.sheetViewUrl || "");
         setIsGoogleConnected(Boolean(settingsJson.settings.connected));
         setInvoiceHistory(invoicesJson.invoices || []);
+
+        if (billingResponse.ok) {
+          const billingJson = await billingResponse.json();
+          setBilling(billingJson.billing || null);
+        }
       } catch (error) {
         setAccountError(error.message || "Could not load account data.");
       }
@@ -166,6 +181,47 @@ export default function Home() {
 
     loadAccountData();
   }, []);
+
+  const refreshBilling = async () => {
+    try {
+      const response = await fetch("/api/billing");
+      if (!response.ok) return;
+      const json = await response.json();
+      setBilling(json.billing || null);
+    } catch {
+      // Non-blocking refresh
+    }
+  };
+
+  const openUpgradeModal = (reason = "") => {
+    setUpgradeReason(reason);
+    setUpgradeNotice("");
+    setUpgradeError("");
+    setShowUpgradeModal(true);
+  };
+
+  const handleRequestUpgrade = async (planId) => {
+    setUpgradeSubmitting(true);
+    setUpgradeError("");
+    setUpgradeNotice("");
+    try {
+      const response = await fetch("/api/billing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: planId }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || "Could not submit upgrade request.");
+      }
+      setUpgradeNotice(json.message || "Upgrade request saved.");
+      await refreshBilling();
+    } catch (error) {
+      setUpgradeError(error.message || "Could not submit upgrade request.");
+    } finally {
+      setUpgradeSubmitting(false);
+    }
+  };
 
   const refreshInvoiceHistory = async () => {
     try {
@@ -269,6 +325,12 @@ export default function Home() {
         await refreshInvoiceHistory();
         return;
       }
+      if (res.status === 402 && json.code === "quota_exceeded") {
+        setExtractError(json.error || "Monthly extraction limit reached.");
+        openUpgradeModal(json.error || "Monthly extraction limit reached.");
+        await refreshBilling();
+        return;
+      }
       if (!res.ok || !json.success) {
         throw new Error(json.error || "Failed to parse document");
       }
@@ -282,7 +344,7 @@ export default function Home() {
       setIsDuplicate(Boolean(json.isDuplicate));
       setDuplicateOfId(json.duplicateOfId || null);
       setApproveDuplicate(false);
-      await refreshInvoiceHistory();
+      await Promise.all([refreshInvoiceHistory(), refreshBilling()]);
     } catch (err) {
       setExtractError(err.message);
     } finally {
@@ -349,6 +411,17 @@ export default function Home() {
 
     if (files.length === 0) {
       setExtractError("Please choose JPG, PNG, WEBP, GIF, or PDF files.");
+      return;
+    }
+
+    const planBatchLimit = billing?.batchLimit || 5;
+    if (files.length > planBatchLimit) {
+      const reason = `Your ${billing?.planName || "Free"} plan supports up to ${planBatchLimit} files per batch. Upgrade to process larger batches at once.`;
+      setExtractError(reason);
+      setBatchFiles(files.slice(0, planBatchLimit));
+      setBatchProgress({ completed: 0, failed: 0, total: planBatchLimit });
+      setBatchResults([]);
+      openUpgradeModal(reason);
       return;
     }
 
@@ -440,6 +513,17 @@ export default function Home() {
             });
             continue;
           }
+          if (response.status === 402 && json.code === "quota_exceeded") {
+            publishResult({
+              name: uploadedFile.name,
+              status: "failed",
+              invoiceId: null,
+              data: null,
+              error: json.error || "Monthly extraction limit reached.",
+            });
+            openUpgradeModal(json.error || "Monthly extraction limit reached.");
+            continue;
+          }
           if (!response.ok || !json.success) {
             throw new Error(json.error || "Failed to extract invoice.");
           }
@@ -465,7 +549,7 @@ export default function Home() {
 
     await Promise.all(Array.from({ length: workerCount }, () => worker()));
     setIsBatchProcessing(false);
-    await refreshInvoiceHistory();
+    await Promise.all([refreshInvoiceHistory(), refreshBilling()]);
   };
 
   const handleBatchSyncToSheet = async (approvedIds = []) => {
@@ -709,6 +793,19 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2">
+            {billing && (
+              <button
+                type="button"
+                onClick={() => openUpgradeModal()}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 font-mono text-xs tabular-nums text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <span className="font-sans font-medium text-[var(--text-primary)]">{billing.planName}</span>
+                <span className={billing.remaining === 0 ? "text-[var(--danger-text)]" : "text-[var(--text-muted)]"}>
+                  {billing.used}/{billing.limit}
+                </span>
+              </button>
+            )}
+
             {hasValidSheetViewUrl && (
               <a
                 href={sheetViewUrl}
@@ -1544,6 +1641,149 @@ export default function Home() {
               <p className="text-center text-[11px] text-[var(--text-muted)]">
                 Scoped to the spreadsheet created by DocuAI (`drive.file`).
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upgrade / Plans Modal */}
+      {showUpgradeModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setShowUpgradeModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="upgrade-modal-title"
+            className="flex w-full max-w-3xl flex-col gap-5 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-6"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--border)] pb-4">
+              <div>
+                <h3
+                  id="upgrade-modal-title"
+                  className="text-base font-medium text-[var(--text-primary)]"
+                >
+                  Plans & monthly usage
+                </h3>
+                <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                  Free forever for small workflows. Request an upgrade when your team needs higher volume.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close plans modal"
+                onClick={() => setShowUpgradeModal(false)}
+                className="rounded px-2 py-1 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                Close
+              </button>
+            </div>
+
+            {upgradeReason && (
+              <p role="status" className="rounded-lg border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3.5 py-2.5 text-xs text-[var(--warn-text)]">
+                {upgradeReason}
+              </p>
+            )}
+
+            {billing && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-4 py-3 text-xs">
+                <div className="flex items-center gap-4">
+                  <div>
+                    <span className="text-[var(--text-muted)]">Current plan </span>
+                    <span className="font-medium text-[var(--text-primary)]">{billing.planName}</span>
+                  </div>
+                  <div className="font-mono tabular-nums text-[var(--text-secondary)]">
+                    {billing.used} / {billing.limit} used ({billing.periodMonth})
+                  </div>
+                </div>
+                <div className="font-mono tabular-nums text-[var(--accent-text)]">
+                  ~{billing.minutesSaved || 0} min saved this month
+                </div>
+              </div>
+            )}
+
+            {upgradeNotice && (
+              <p role="status" className="rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs text-[var(--accent-text)]">
+                {upgradeNotice}
+              </p>
+            )}
+            {upgradeError && (
+              <p role="alert" className="rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger-text)]">
+                {upgradeError}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {(billing?.plans || []).map((plan) => {
+                const isCurrent = billing?.plan === plan.id;
+                const isPending = billing?.pendingRequest?.requested_plan === plan.id;
+                return (
+                  <div
+                    key={plan.id}
+                    className={`flex flex-col justify-between rounded-lg border p-4 ${
+                      isCurrent
+                        ? "border-[var(--accent-border)] bg-[var(--surface-raised)]"
+                        : "border-[var(--border)] bg-[var(--surface-input)]"
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-medium text-[var(--text-primary)]">{plan.name}</h4>
+                        {isCurrent && (
+                          <span className="text-[11px] font-medium text-[var(--accent-text)]">Current</span>
+                        )}
+                      </div>
+                      <p className="mt-2 font-mono text-2xl font-medium tabular-nums text-[var(--text-primary)]">
+                        ${plan.monthlyPriceUsd}
+                        <span className="ml-1 font-sans text-xs font-normal text-[var(--text-muted)]">/month</span>
+                      </p>
+                      <ul className="mt-4 space-y-2 text-xs text-[var(--text-secondary)]">
+                        {plan.features.map((feature) => (
+                          <li key={feature} className="flex items-start gap-2">
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" strokeWidth={1.5} />
+                            <span>{feature}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="mt-5">
+                      {isCurrent ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="min-h-9 w-full rounded-lg border border-[var(--border)] bg-transparent text-xs font-medium text-[var(--text-muted)]"
+                        >
+                          Active plan
+                        </button>
+                      ) : plan.id === "free" ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="min-h-9 w-full rounded-lg border border-[var(--border)] bg-transparent text-xs font-medium text-[var(--text-muted)]"
+                        >
+                          Included
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={upgradeSubmitting || isPending}
+                          onClick={() => handleRequestUpgrade(plan.id)}
+                          className="min-h-9 w-full rounded-lg bg-[var(--text-primary)] text-xs font-medium text-[#0c0d0e] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isPending
+                            ? "Request pending"
+                            : upgradeSubmitting
+                            ? "Submitting..."
+                            : `Request ${plan.name}`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

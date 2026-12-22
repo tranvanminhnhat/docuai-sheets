@@ -2,6 +2,11 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
 import { buildDuplicateKey, computeFileHash } from "@/lib/invoice-duplicates";
+import {
+  canExtractInvoice,
+  getCurrentPeriodMonth,
+  getPlanConfig,
+} from "@/lib/plans";
 
 const DEFAULT_GEMINI_MODELS = [
   "gemini-3.1-flash-lite",
@@ -271,6 +276,49 @@ export async function POST(request) {
       }
     }
 
+    // Check monthly plan quota AFTER duplicate file check (duplicates never consume quota)
+    const periodMonth = getCurrentPeriodMonth();
+    const [subscriptionRes, usageRes] = await Promise.all([
+      supabase
+        .from("subscriptions")
+        .select("plan, status")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("usage_monthly")
+        .select("extracted_count")
+        .eq("user_id", user.id)
+        .eq("period_month", periodMonth)
+        .maybeSingle(),
+    ]);
+
+    if (subscriptionRes.error) throw subscriptionRes.error;
+    if (usageRes.error) throw usageRes.error;
+
+    const subscription = subscriptionRes.data;
+    const planConfig = getPlanConfig(
+      subscription?.status === "active" || !subscription ? subscription?.plan : "free"
+    );
+    const usedThisMonth = Number(usageRes.data?.extracted_count || 0);
+    const quota = canExtractInvoice({
+      used: usedThisMonth,
+      limit: planConfig.monthlyLimit,
+    });
+
+    if (!quota.allowed) {
+      return NextResponse.json(
+        {
+          error: `Monthly limit reached (${usedThisMonth}/${planConfig.monthlyLimit} on ${planConfig.name}). Upgrade your plan to extract more invoices this month.`,
+          code: "quota_exceeded",
+          plan: planConfig.id,
+          used: usedThisMonth,
+          limit: planConfig.monthlyLimit,
+          remaining: 0,
+        },
+        { status: 402 }
+      );
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
@@ -335,6 +383,18 @@ export async function POST(request) {
       );
     }
 
+    // Increment monthly usage atomically only after extraction & save succeed
+    let updatedUsed = usedThisMonth + 1;
+    const { data: rpcCount, error: usageError } = await supabase.rpc(
+      "increment_monthly_usage",
+      { target_period: periodMonth }
+    );
+    if (usageError) {
+      console.error("Increment monthly usage failed:", usageError);
+    } else if (typeof rpcCount === "number") {
+      updatedUsed = rpcCount;
+    }
+
     return NextResponse.json({
       success: true,
       data: parsedData,
@@ -342,6 +402,12 @@ export async function POST(request) {
       isDuplicate,
       duplicateOfId,
       duplicateReason: isDuplicate ? "matching_invoice_fields" : null,
+      usage: {
+        plan: planConfig.id,
+        used: updatedUsed,
+        limit: planConfig.monthlyLimit,
+        remaining: Math.max(0, planConfig.monthlyLimit - updatedUsed),
+      },
     });
   } catch (error) {
     console.error("Gemini Extraction Error:", error);

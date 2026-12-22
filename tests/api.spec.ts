@@ -17,7 +17,7 @@ test.describe('API & Security — Unauthenticated Access Control', () => {
   });
 
   test('GET protected account endpoints return 401/503 JSON without leaking secrets', async ({ request }) => {
-    for (const endpoint of ['/api/settings', '/api/invoices']) {
+    for (const endpoint of ['/api/settings', '/api/invoices', '/api/billing']) {
       const response = await request.get(endpoint);
       expect([401, 503]).toContain(response.status());
 
@@ -37,6 +37,7 @@ test.describe('API & Security — Unauthenticated Access Control', () => {
       { endpoint: '/api/extract', data: { imageBase64: 'test', mimeType: 'image/png' } },
       { endpoint: '/api/sync-sheet', data: { invoiceId: '00000000-0000-0000-0000-000000000000', data: {} } },
       { endpoint: '/api/sync-sheet', data: { invoiceIds: ['00000000-0000-0000-0000-000000000000'] } },
+      { endpoint: '/api/billing', data: { plan: 'starter' } },
     ];
 
     for (const { endpoint, data } of payloads) {

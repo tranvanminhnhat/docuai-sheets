@@ -88,6 +88,29 @@ test.describe('Performance Tests — Large Batch UI Responsiveness', () => {
       });
     });
 
+    await page.route('**/api/billing', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          billing: {
+            plan: 'business',
+            planName: 'Business',
+            status: 'active',
+            periodMonth: '2026-12',
+            used: 0,
+            limit: 1500,
+            remaining: 1500,
+            canExtract: true,
+            batchLimit: 200,
+            minutesSaved: 0,
+            pendingRequest: null,
+            plans: [],
+          },
+        }),
+      });
+    });
+
     const loginPage = new LoginPage(page);
     const dashboard = new DashboardPage(page);
     await loginPage.goto();

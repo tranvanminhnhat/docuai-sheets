@@ -40,6 +40,29 @@ async function mockAccountBootstrap(page: Page) {
       body: JSON.stringify({ invoices: [] }),
     });
   });
+
+  await page.route('**/api/billing', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        billing: {
+          plan: 'free',
+          planName: 'Free',
+          status: 'active',
+          periodMonth: '2026-12',
+          used: 0,
+          limit: 30,
+          remaining: 30,
+          canExtract: true,
+          batchLimit: 5,
+          minutesSaved: 0,
+          pendingRequest: null,
+          plans: [],
+        },
+      }),
+    });
+  });
 }
 
 test.describe('Batch Invoice Processing — UI, Concurrency & Batch Export', () => {

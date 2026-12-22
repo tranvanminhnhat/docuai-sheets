@@ -34,7 +34,9 @@ export default function AuthForm({ configured }) {
       if (result.error) throw result.error;
 
       if (mode === "signup" && !result.data.session) {
-        setNotice("Check your email for a confirmation link, then return here to sign in.");
+        setNotice(
+          "If this email isn't registered yet, check your inbox (and spam folder) for a confirmation link. Already have an account? Sign in or continue with Google."
+        );
         return;
       }
 
