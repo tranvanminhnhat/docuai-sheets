@@ -72,8 +72,20 @@ export async function POST(request) {
       );
     }
 
-    const refreshToken = decryptGoogleRefreshToken(settings.google_refresh_token_encrypted);
-    const accessToken = await refreshGoogleAccessToken(refreshToken);
+    // Load previously exported fingerprints for this user to prevent duplicate Sheets exports
+    const { data: exportedHistory, error: historyError } = await supabase
+      .from("invoices")
+      .select("id, file_hash, duplicate_key")
+      .eq("user_id", user.id)
+      .eq("status", "exported");
+
+    if (historyError) throw historyError;
+    const exportedHashes = new Set(
+      (exportedHistory || []).map((row) => row.file_hash).filter(Boolean)
+    );
+    const exportedKeys = new Set(
+      (exportedHistory || []).map((row) => row.duplicate_key).filter(Boolean)
+    );
 
     if (batchMode) {
       const uniqueIds = [...new Set(invoiceIds)];
@@ -82,7 +94,7 @@ export async function POST(request) {
       );
       const { data: invoices, error: invoicesError } = await supabase
         .from("invoices")
-        .select("id, is_duplicate")
+        .select("id, data, status, is_duplicate, file_hash, duplicate_key")
         .eq("user_id", user.id)
         .in("id", uniqueIds);
 
@@ -94,15 +106,53 @@ export async function POST(request) {
         );
       }
 
-      const exportableInvoices = invoices.filter(
-        (invoice) => !invoice.is_duplicate || approvedSet.has(invoice.id)
-      );
+      const seenBatchHashes = new Set();
+      const seenBatchKeys = new Set();
+      const exportableInvoices = [];
+      let skippedAlreadyExported = 0;
+      let skippedDuplicates = 0;
+
+      for (const invoice of invoices) {
+        const isApproved = approvedSet.has(invoice.id);
+        const matchesExportedHash = Boolean(invoice.file_hash && exportedHashes.has(invoice.file_hash));
+        const matchesExportedKey = Boolean(invoice.duplicate_key && exportedKeys.has(invoice.duplicate_key));
+        const isAlreadyExported = invoice.status === "exported" || matchesExportedHash || matchesExportedKey;
+        const isBatchDup =
+          Boolean(invoice.file_hash && seenBatchHashes.has(invoice.file_hash)) ||
+          Boolean(invoice.duplicate_key && seenBatchKeys.has(invoice.duplicate_key));
+
+        if (isAlreadyExported && !isApproved) {
+          skippedAlreadyExported += 1;
+          continue;
+        }
+        if ((invoice.is_duplicate || isBatchDup) && !isApproved) {
+          skippedDuplicates += 1;
+          continue;
+        }
+
+        if (invoice.file_hash) seenBatchHashes.add(invoice.file_hash);
+        if (invoice.duplicate_key) seenBatchKeys.add(invoice.duplicate_key);
+        exportableInvoices.push(invoice);
+      }
+
       if (exportableInvoices.length === 0) {
         return NextResponse.json(
-          { error: "No invoice rows were exported. Possible duplicates require explicit approval.", duplicateBlocked: true },
+          {
+            error:
+              skippedAlreadyExported > 0
+                ? "All selected invoices have already been exported to Google Sheets."
+                : "No invoice rows were exported. Possible duplicates require explicit approval.",
+            duplicateBlocked: true,
+            alreadyExported: skippedAlreadyExported > 0,
+            skippedAlreadyExported,
+            skippedDuplicates,
+          },
           { status: 409 }
         );
       }
+
+      const refreshToken = decryptGoogleRefreshToken(settings.google_refresh_token_encrypted);
+      const accessToken = await refreshGoogleAccessToken(refreshToken);
 
       await appendInvoiceRows({
         accessToken,
@@ -125,35 +175,79 @@ export async function POST(request) {
         );
       }
 
+      const skipParts = [];
+      if (skippedAlreadyExported > 0) skipParts.push(`${skippedAlreadyExported} already exported`);
+      if (skippedDuplicates > 0) skipParts.push(`${skippedDuplicates} duplicate`);
+      const suffix = skipParts.length > 0 ? ` (skipped ${skipParts.join(", ")})` : "";
+
       return NextResponse.json({
         success: true,
         exported: exportedIds.length,
-        missing: uniqueIds.length - exportedIds.length,
-        message: `${exportedIds.length} rows appended to Google Sheet successfully`,
+        skippedAlreadyExported,
+        skippedDuplicates,
+        missing: uniqueIds.length - invoices.length,
+        message: `${exportedIds.length} rows appended to Google Sheet successfully${suffix}`,
       });
     }
 
-    const { data: invoice, error: invoiceError } = await supabase
+    // Single invoice export
+    const { data: existingInvoice, error: readInvoiceError } = await supabase
       .from("invoices")
-      .update({ data, updated_at: new Date().toISOString() })
+      .select("id, status, is_duplicate, file_hash, duplicate_key")
       .eq("id", invoiceId)
       .eq("user_id", user.id)
-      .select("id, is_duplicate")
       .maybeSingle();
 
-    if (invoiceError) throw invoiceError;
-    if (!invoice) {
+    if (readInvoiceError) throw readInvoiceError;
+    if (!existingInvoice) {
       return NextResponse.json(
         { error: "Invoice not found in your account." },
         { status: 404 }
       );
     }
-    if (invoice.is_duplicate && !approveDuplicate) {
+
+    const otherExportedMatch = (exportedHistory || []).some(
+      (row) =>
+        row.id !== existingInvoice.id &&
+        ((existingInvoice.file_hash && row.file_hash === existingInvoice.file_hash) ||
+          (existingInvoice.duplicate_key && row.duplicate_key === existingInvoice.duplicate_key))
+    );
+
+    if ((existingInvoice.status === "exported" || otherExportedMatch) && !approveDuplicate) {
       return NextResponse.json(
-        { error: "This invoice is marked as a possible duplicate. Approve it before export.", duplicateBlocked: true },
+        {
+          error:
+            existingInvoice.status === "exported"
+              ? "This invoice has already been exported to Google Sheets."
+              : "A matching invoice (same file or invoice details) has already been exported to Google Sheets.",
+          duplicateBlocked: true,
+          alreadyExported: true,
+        },
         { status: 409 }
       );
     }
+
+    if (existingInvoice.is_duplicate && !approveDuplicate) {
+      return NextResponse.json(
+        {
+          error: "This invoice is marked as a possible duplicate. Confirm before exporting to Google Sheets.",
+          duplicateBlocked: true,
+          alreadyExported: false,
+        },
+        { status: 409 }
+      );
+    }
+
+    const { error: updateDataError } = await supabase
+      .from("invoices")
+      .update({ data, updated_at: new Date().toISOString() })
+      .eq("id", invoiceId)
+      .eq("user_id", user.id);
+
+    if (updateDataError) throw updateDataError;
+
+    const refreshToken = decryptGoogleRefreshToken(settings.google_refresh_token_encrypted);
+    const accessToken = await refreshGoogleAccessToken(refreshToken);
 
     await appendInvoiceRow({
       accessToken,
@@ -184,7 +278,9 @@ export async function POST(request) {
     return NextResponse.json(
       {
         error:
-          error.message?.startsWith("Google authorization expired") || error.message?.startsWith("Could not refresh Google authorization") || error.message?.startsWith("Google Sheets could not complete")
+          error.message?.startsWith("Google authorization expired") ||
+          error.message?.startsWith("Could not refresh Google authorization") ||
+          error.message?.startsWith("Google Sheets could not complete")
             ? error.message
             : "Failed to export to Google Sheets. Reconnect Google Sheets and try again.",
       },

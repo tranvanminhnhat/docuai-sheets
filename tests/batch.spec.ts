@@ -200,11 +200,22 @@ test.describe('Batch Invoice Processing — UI, Concurrency & Batch Export', () 
     expect(maxInFlight).toBeLessThanOrEqual(3);
   });
 
-  test('clear batch resets queue back to upload state', async ({ page }) => {
+  test('clear batch asks for confirmation and resets queue when confirmed', async ({ page }) => {
     await dashboard.batchFileInput.setInputFiles(makeInvoiceFiles(2));
     await expect(page.getByText('2 invoices queued')).toBeVisible();
 
     await dashboard.clearBatchButton.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Clear batch queue?');
+
+    // Cancel keeps the queue intact
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByText('2 invoices queued')).toBeVisible();
+
+    // Confirm clears the queue
+    await dashboard.clearBatchButton.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Clear batch' }).click();
     await expect(page.getByText('2 invoices queued')).toHaveCount(0);
     await expect(dashboard.extractAllButton).toHaveCount(0);
   });

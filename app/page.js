@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import {
   FileSpreadsheet,
-  Sparkles,
+  Zap,
   UploadCloud,
   CheckCircle2,
   AlertCircle,
@@ -89,9 +89,11 @@ export default function Home() {
   const [extractStep, setExtractStep] = useState("");
   const [extractedData, setExtractedData] = useState(null);
   const [invoiceId, setInvoiceId] = useState(null);
+  const [invoiceStatus, setInvoiceStatus] = useState(null);
   const [isDuplicate, setIsDuplicate] = useState(false);
   const [duplicateOfId, setDuplicateOfId] = useState(null);
   const [approveDuplicate, setApproveDuplicate] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState(null);
   const [extractError, setExtractError] = useState(null);
   const [batchFiles, setBatchFiles] = useState([]);
   const [isBatchProcessing, setIsBatchProcessing] = useState(false);
@@ -114,6 +116,15 @@ export default function Home() {
 
   const fileInputRef = useRef(null);
   const hasValidSheetViewUrl = isValidHttpUrl(sheetViewUrl);
+
+  useEffect(() => {
+    if (!confirmDialog) return;
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setConfirmDialog(null);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmDialog]);
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
@@ -167,9 +178,19 @@ export default function Home() {
     }
   };
 
-  const handleSignOut = async () => {
+  const performSignOut = async () => {
     await createSupabaseClient().auth.signOut();
     window.location.assign("/login");
+  };
+
+  const handleSignOut = () => {
+    setConfirmDialog({
+      title: "Sign out of DocuAI?",
+      message: "Any unsaved edits on the current screen will be cleared.",
+      confirmLabel: "Sign out",
+      tone: "danger",
+      onConfirm: performSignOut,
+    });
   };
 
   // Convert SVG or uploaded file to base64
@@ -236,10 +257,15 @@ export default function Home() {
         const existing = json.existingInvoice;
         setExtractedData(existing?.data || null);
         setInvoiceId(existing?.id || null);
+        setInvoiceStatus(existing?.status || null);
         setIsDuplicate(true);
         setDuplicateOfId(existing?.id || null);
         setApproveDuplicate(false);
-        setExtractError("Duplicate skipped — this exact file already exists in your invoice history.");
+        setExtractError(
+          existing?.status === "exported"
+            ? "Duplicate skipped — this exact file was already extracted and exported to Google Sheets."
+            : "Duplicate skipped — this exact file already exists in your invoice history."
+        );
         await refreshInvoiceHistory();
         return;
       }
@@ -252,6 +278,7 @@ export default function Home() {
 
       setExtractedData(json.data);
       setInvoiceId(json.invoiceId);
+      setInvoiceStatus("extracted");
       setIsDuplicate(Boolean(json.isDuplicate));
       setDuplicateOfId(json.duplicateOfId || null);
       setApproveDuplicate(false);
@@ -265,7 +292,7 @@ export default function Home() {
   };
 
   // Call Google Sheets Sync API
-  const handleSyncToSheet = async () => {
+  const handleSyncToSheet = async (forceApprove = false) => {
     if (!extractedData || !invoiceId) return;
 
     setIsSyncing(true);
@@ -280,15 +307,29 @@ export default function Home() {
         body: JSON.stringify({
           data: extractedData,
           invoiceId,
-          approveDuplicate,
+          approveDuplicate: forceApprove || approveDuplicate,
         }),
       });
 
       const json = await res.json();
+      if (res.status === 409 && json.duplicateBlocked) {
+        setIsSyncing(false);
+        setConfirmDialog({
+          title: json.alreadyExported
+            ? "Invoice already exported"
+            : "Possible duplicate invoice",
+          message: `${json.error} Exporting again will append a duplicate row to Google Sheets.`,
+          confirmLabel: "Export anyway",
+          tone: "warning",
+          onConfirm: () => handleSyncToSheet(true),
+        });
+        return;
+      }
       if (!res.ok || !json.success) {
         throw new Error(json.error || "Failed to append to Google Sheet");
       }
 
+      setInvoiceStatus("exported");
       setSyncSuccess(true);
       setSyncMessage(json.message || "Row appended to Google Sheet successfully");
       await refreshInvoiceHistory();
@@ -382,7 +423,7 @@ export default function Home() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               imageBase64: cleanBase64,
-              mimeType: uploadedFile.type === "image/gif" ? "image/gif" : "image/jpeg",
+              mimeType: resolvedMimeType,
               fileName: uploadedFile.name,
             }),
           });
@@ -397,7 +438,7 @@ export default function Home() {
               existingInvoice: json.existingInvoice,
               error: null,
             });
-            return;
+            continue;
           }
           if (!response.ok || !json.success) {
             throw new Error(json.error || "Failed to extract invoice.");
@@ -427,7 +468,7 @@ export default function Home() {
     await refreshInvoiceHistory();
   };
 
-  const handleBatchSyncToSheet = async () => {
+  const handleBatchSyncToSheet = async (approvedIds = []) => {
     const invoiceIds = batchResults
       .filter((result) => result.status === "completed" && result.invoiceId)
       .map((result) => result.invoiceId);
@@ -446,9 +487,25 @@ export default function Home() {
       const response = await fetch("/api/sync-sheet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invoiceIds }),
+        body: JSON.stringify({
+          invoiceIds,
+          approvedDuplicateIds: approvedIds,
+        }),
       });
       const json = await response.json();
+      if (response.status === 409 && json.duplicateBlocked) {
+        setIsSyncing(false);
+        setConfirmDialog({
+          title: json.alreadyExported
+            ? "Batch already exported"
+            : "Possible duplicates in batch",
+          message: `${json.error} Exporting anyway will append duplicate rows to Google Sheets.`,
+          confirmLabel: "Export anyway",
+          tone: "warning",
+          onConfirm: () => handleBatchSyncToSheet(invoiceIds),
+        });
+        return;
+      }
       if (!response.ok || !json.success) {
         throw new Error(json.error || "Failed to export invoice batch.");
       }
@@ -490,17 +547,37 @@ export default function Home() {
   };
 
   const handleDeleteItem = (index) => {
-    setExtractedData((prev) => (prev ? deleteInvoiceItem(prev, index) : prev));
-    clearSyncStatus();
+    const targetItem = extractedData?.items?.[index];
+    const label = targetItem?.description || `Row ${index + 1}`;
+    const total = toFiniteNumber(targetItem?.total, 0).toFixed(2);
+    setConfirmDialog({
+      title: "Delete line item?",
+      message: `Remove "${label}" ($${total}) from this invoice and recalculate totals?`,
+      confirmLabel: "Delete item",
+      tone: "danger",
+      onConfirm: () => {
+        setExtractedData((prev) => (prev ? deleteInvoiceItem(prev, index) : prev));
+        clearSyncStatus();
+      },
+    });
   };
 
   const handleAddItem = () => {
-    setExtractedData((prev) => (prev ? addInvoiceItem(prev) : prev));
-    clearSyncStatus();
+    setConfirmDialog({
+      title: "Add line item?",
+      message: "Append a new editable row to this invoice? Totals will update when you enter a price.",
+      confirmLabel: "Add row",
+      tone: "default",
+      onConfirm: () => {
+        setExtractedData((prev) => (prev ? addInvoiceItem(prev) : prev));
+        clearSyncStatus();
+      },
+    });
   };
 
   const handleLoadInvoice = (invoice) => {
     setInvoiceId(invoice.id);
+    setInvoiceStatus(invoice.status || null);
     setIsDuplicate(Boolean(invoice.is_duplicate));
     setDuplicateOfId(invoice.duplicate_of_id || null);
     setApproveDuplicate(false);
@@ -547,6 +624,75 @@ export default function Home() {
         return searchable.includes(normalizedHistorySearch);
       })
     : invoiceHistory;
+
+  const savedFilteredInvoices = filteredInvoiceHistory.filter(
+    (invoice) => invoice.status !== "exported"
+  );
+
+  const handleExportSavedInvoices = async (approvedIds = []) => {
+    const invoiceIds = savedFilteredInvoices.map((invoice) => invoice.id);
+    if (invoiceIds.length === 0) return;
+
+    setIsSyncing(true);
+    setSyncError(null);
+    setSyncSuccess(false);
+    setSyncMessage("");
+
+    try {
+      const response = await fetch("/api/sync-sheet", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          invoiceIds,
+          approvedDuplicateIds: approvedIds,
+        }),
+      });
+      const json = await response.json();
+      if (response.status === 409 && json.duplicateBlocked) {
+        setIsSyncing(false);
+        setConfirmDialog({
+          title: json.alreadyExported
+            ? "Invoices already exported"
+            : "Possible duplicates detected",
+          message: `${json.error} Exporting anyway will append duplicate rows to Google Sheets.`,
+          confirmLabel: "Export anyway",
+          tone: "warning",
+          onConfirm: () => handleExportSavedInvoices(invoiceIds),
+        });
+        return;
+      }
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || "Failed to export saved invoices.");
+      }
+
+      if (invoiceId && invoiceIds.includes(invoiceId)) {
+        setInvoiceStatus("exported");
+      }
+      setSyncSuccess(true);
+      setSyncMessage(json.message || `${json.exported ?? invoiceIds.length} rows exported successfully`);
+      await refreshInvoiceHistory();
+    } catch (error) {
+      setSyncError(error.message);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const requestExportSavedInvoices = () => {
+    if (!isGoogleConnected) {
+      setShowSettings(true);
+      return;
+    }
+    const count = savedFilteredInvoices.length;
+    if (count === 0) return;
+    setConfirmDialog({
+      title: `Export ${count} saved invoice${count === 1 ? "" : "s"}?`,
+      message: "All unexported invoices shown in history will be appended to Google Sheets in one batch. Duplicate or already-exported rows are skipped automatically.",
+      confirmLabel: `Export ${count}`,
+      tone: "default",
+      onConfirm: () => handleExportSavedInvoices(),
+    });
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg)] text-[var(--text-primary)] font-sans">
@@ -617,16 +763,28 @@ export default function Home() {
                 {file && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setFile(null);
-                      setFilePreview(null);
-                      setBase64Data(null);
-                      setMimeType(null);
-                      setExtractedData(null);
-                      setInvoiceId(null);
-                      setExtractError(null);
-                      clearSyncStatus();
-                    }}
+                    onClick={() =>
+                      setConfirmDialog({
+                        title: "Clear current document?",
+                        message: "Remove the current document and extracted review data from the workspace?",
+                        confirmLabel: "Clear",
+                        tone: "danger",
+                        onConfirm: () => {
+                          setFile(null);
+                          setFilePreview(null);
+                          setBase64Data(null);
+                          setMimeType(null);
+                          setExtractedData(null);
+                          setInvoiceId(null);
+                          setInvoiceStatus(null);
+                          setIsDuplicate(false);
+                          setDuplicateOfId(null);
+                          setApproveDuplicate(false);
+                          setExtractError(null);
+                          clearSyncStatus();
+                        },
+                      })
+                    }
                     className="rounded px-1.5 py-0.5 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     Clear
@@ -745,11 +903,19 @@ export default function Home() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
-                        setBatchFiles([]);
-                        setBatchResults([]);
-                        setBatchProgress({ completed: 0, failed: 0, total: 0 });
-                      }}
+                      onClick={() =>
+                        setConfirmDialog({
+                          title: "Clear batch queue?",
+                          message: `Remove all ${batchFiles.length} queued file(s) and their current batch results?`,
+                          confirmLabel: "Clear batch",
+                          tone: "danger",
+                          onConfirm: () => {
+                            setBatchFiles([]);
+                            setBatchResults([]);
+                            setBatchProgress({ completed: 0, failed: 0, total: 0 });
+                          },
+                        })
+                      }
                       className="rounded px-1.5 py-0.5 text-xs text-[var(--text-muted)] transition-colors hover:text-[var(--danger-text)]"
                     >
                       Clear batch
@@ -801,7 +967,7 @@ export default function Home() {
                   {batchResults.some((result) => result.status === "completed") && (
                     <button
                       type="button"
-                      onClick={handleBatchSyncToSheet}
+                      onClick={() => handleBatchSyncToSheet()}
                       disabled={isSyncing}
                       className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-4 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -914,7 +1080,12 @@ export default function Home() {
                     <h2 className="text-sm font-medium text-[var(--text-primary)]">
                       Extracted data
                     </h2>
-                    {extractedData && (
+                    {extractedData && invoiceStatus === "exported" && (
+                      <span className="rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
+                        Exported
+                      </span>
+                    )}
+                    {extractedData && invoiceStatus !== "exported" && (
                       <span className="rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-text)]">
                         Ready to Export
                       </span>
@@ -1135,7 +1306,7 @@ export default function Home() {
                 <div className="mt-5 flex flex-col gap-3 border-t border-[var(--border)] pt-4">
                   <button
                     type="button"
-                    onClick={isGoogleConnected ? handleSyncToSheet : () => setShowSettings(true)}
+                    onClick={() => (isGoogleConnected ? handleSyncToSheet() : setShowSettings(true))}
                     disabled={isSyncing || !invoiceId}
                     className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-6 text-sm font-medium text-[#062118] transition-colors hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -1225,6 +1396,38 @@ export default function Home() {
                     />
                   </span>
                 </label>
+
+                {savedFilteredInvoices.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={requestExportSavedInvoices}
+                    disabled={isSyncing}
+                    className="mt-3 flex min-h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSyncing ? (
+                      <>
+                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                        <span>Exporting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span>Export saved ({savedFilteredInvoices.length})</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!extractedData && syncSuccess && (
+                  <p role="status" className="mt-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-[11px] text-[var(--accent-text)]">
+                    {syncMessage || "Rows exported successfully."}
+                  </p>
+                )}
+                {!extractedData && syncError && (
+                  <p role="alert" className="mt-2 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-[11px] text-[var(--danger-text)]">
+                    {syncError}
+                  </p>
+                )}
               </div>
 
               <div className="max-h-[520px] flex-1 overflow-y-auto overscroll-contain">
@@ -1341,6 +1544,61 @@ export default function Home() {
               <p className="text-center text-[11px] text-[var(--text-muted)]">
                 Scoped to the spreadsheet created by DocuAI (`drive.file`).
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setConfirmDialog(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+            className="flex w-full max-w-sm flex-col gap-4 rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] p-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div>
+              <h3
+                id="confirm-dialog-title"
+                className="text-sm font-medium text-[var(--text-primary)]"
+              >
+                {confirmDialog.title}
+              </h3>
+              <p className="mt-1.5 text-xs leading-5 text-[var(--text-secondary)]">
+                {confirmDialog.message}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] pt-3">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="min-h-9 rounded-lg border border-[var(--border-strong)] bg-transparent px-3.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  action?.();
+                }}
+                className={`min-h-9 rounded-lg px-3.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  confirmDialog.tone === "danger"
+                    ? "border border-[var(--danger-border)] bg-rose-500/20 text-[var(--danger-text)] hover:bg-rose-500/30"
+                    : confirmDialog.tone === "warning"
+                    ? "border border-[var(--warn-border)] bg-amber-500/20 text-[var(--warn-text)] hover:bg-amber-500/30"
+                    : "bg-[var(--text-primary)] text-[#0c0d0e] hover:bg-white"
+                }`}
+              >
+                {confirmDialog.confirmLabel || "Confirm"}
+              </button>
             </div>
           </div>
         </div>
