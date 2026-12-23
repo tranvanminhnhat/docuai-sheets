@@ -114,6 +114,7 @@ export default function Home() {
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [extractError, setExtractError] = useState(null);
   const [batchFiles, setBatchFiles] = useState([]);
+  const [isBatchSelectMode, setIsBatchSelectMode] = useState(false);
   const [selectedBatchIndices, setSelectedBatchIndices] = useState([]);
   const [isBatchProcessing, setIsBatchProcessing] = useState(false);
   const [batchProgress, setBatchProgress] = useState({ completed: 0, failed: 0, total: 0 });
@@ -134,6 +135,7 @@ export default function Home() {
   const [connectionNotice, setConnectionNotice] = useState("");
   const [accountError, setAccountError] = useState("");
   const [invoiceHistory, setInvoiceHistory] = useState([]);
+  const [isHistorySelectMode, setIsHistorySelectMode] = useState(false);
   const [selectedHistoryIds, setSelectedHistoryIds] = useState([]);
   const [isDeletingHistory, setIsDeletingHistory] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
@@ -793,6 +795,7 @@ export default function Home() {
       const deletedSet = new Set(json.deletedIds || ids);
       setInvoiceHistory((prev) => prev.filter((inv) => !deletedSet.has(inv.id)));
       setSelectedHistoryIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+      setIsHistorySelectMode(false);
       if (invoiceId && deletedSet.has(invoiceId)) {
         setInvoiceId(null);
         setInvoiceStatus(null);
@@ -1219,6 +1222,7 @@ export default function Home() {
                           tone: "danger",
                           onConfirm: () => {
                             setBatchFiles([]);
+                            setIsBatchSelectMode(false);
                             setSelectedBatchIndices([]);
                             setBatchResults([]);
                             setBatchProgress({ completed: 0, failed: 0, total: 0 });
@@ -1254,52 +1258,81 @@ export default function Home() {
                     const allSelected =
                       removableIndices.length > 0 &&
                       removableIndices.every((idx) => validSelected.includes(idx));
+                    const activeSelect = isBatchSelectMode && !isBatchProcessing && removableIndices.length > 0;
 
                     return (
                       <>
-                        {removableIndices.length > 1 && (
+                        {!isBatchProcessing && removableIndices.length > 1 && (
                           <div className="flex items-center justify-between gap-2 px-1 text-xs">
-                            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
-                              <input
-                                type="checkbox"
-                                checked={allSelected}
-                                onChange={() =>
-                                  setSelectedBatchIndices(allSelected ? [] : removableIndices)
-                                }
-                                className="h-3.5 w-3.5 rounded border-[var(--border-strong)] bg-[var(--surface-input)] accent-emerald-500"
-                              />
-                              <span>Select all</span>
-                            </label>
-                            {validSelected.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmDialog({
-                                    title: `Remove ${validSelected.length} selected file(s)?`,
-                                    message:
-                                      "These files will be removed from the upload queue before extraction. No quota is used.",
-                                    confirmLabel: `Remove ${validSelected.length}`,
-                                    tone: "danger",
-                                    onConfirm: () => {
-                                      const removeSet = new Set(validSelected);
-                                      const removedNames = new Set(
-                                        batchFiles
-                                          .filter((_, i) => removeSet.has(i))
-                                          .map((f) => f.name)
-                                      );
-                                      setBatchFiles((prev) => prev.filter((_, i) => !removeSet.has(i)));
-                                      setBatchResults((prev) =>
-                                        prev.filter((item) => !removedNames.has(item.name))
-                                      );
-                                      setSelectedBatchIndices([]);
-                                    },
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-[var(--danger-text)] transition-colors hover:bg-rose-500/15"
-                              >
-                                <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                                <span>Delete ({validSelected.length})</span>
-                              </button>
+                            {activeSelect ? (
+                              <>
+                                <div className="flex items-center gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedBatchIndices(allSelected ? [] : removableIndices)
+                                    }
+                                    className="font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                                  >
+                                    {allSelected ? "Deselect all" : "Select all"}
+                                  </button>
+                                  {validSelected.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setConfirmDialog({
+                                          title: `Remove ${validSelected.length} selected file(s)?`,
+                                          message:
+                                            "These files will be removed from the upload queue before extraction. No quota is used.",
+                                          confirmLabel: `Remove ${validSelected.length}`,
+                                          tone: "danger",
+                                          onConfirm: () => {
+                                            const removeSet = new Set(validSelected);
+                                            const removedNames = new Set(
+                                              batchFiles
+                                                .filter((_, i) => removeSet.has(i))
+                                                .map((f) => f.name)
+                                            );
+                                            setBatchFiles((prev) => prev.filter((_, i) => !removeSet.has(i)));
+                                            setBatchResults((prev) =>
+                                              prev.filter((item) => !removedNames.has(item.name))
+                                            );
+                                            setSelectedBatchIndices([]);
+                                            setIsBatchSelectMode(false);
+                                          },
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[var(--danger-text)] transition-colors hover:bg-rose-500/15"
+                                    >
+                                      <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                                      <span>Delete ({validSelected.length})</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsBatchSelectMode(false);
+                                    setSelectedBatchIndices([]);
+                                  }}
+                                  className="font-medium text-[var(--accent-text)] transition-colors hover:text-emerald-300"
+                                >
+                                  Done
+                                </button>
+                              </>
+                            ) : (
+                              <div className="ml-auto">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedBatchIndices([]);
+                                    setIsBatchSelectMode(true);
+                                  }}
+                                  className="text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                                >
+                                  Select
+                                </button>
+                              </div>
                             )}
                           </div>
                         )}
@@ -1309,21 +1342,32 @@ export default function Home() {
                             const result = batchResults.find((item) => item.name === uploadedFile.name);
                             const canRemove = !isBatchProcessing && result?.status !== "completed";
                             const isChecked = validSelected.includes(index);
+                            const toggleRow = () =>
+                              setSelectedBatchIndices((prev) =>
+                                prev.includes(index)
+                                  ? prev.filter((i) => i !== index)
+                                  : [...prev, index]
+                              );
                             return (
-                              <div key={`${uploadedFile.name}-${index}`} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2">
-                                <div className="flex min-w-0 flex-1 items-center gap-2">
-                                  {canRemove && (
+                              <div
+                                key={`${uploadedFile.name}-${index}`}
+                                onClick={activeSelect && canRemove ? toggleRow : undefined}
+                                className={`group flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors ${
+                                  activeSelect && canRemove ? "cursor-pointer" : ""
+                                } ${
+                                  activeSelect && isChecked
+                                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)]"
+                                    : "border-[var(--border)] bg-[var(--surface-input)]"
+                                }`}
+                              >
+                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                  {activeSelect && canRemove && (
                                     <input
                                       type="checkbox"
                                       aria-label={`Select ${uploadedFile.name}`}
                                       checked={isChecked}
-                                      onChange={() =>
-                                        setSelectedBatchIndices((prev) =>
-                                          prev.includes(index)
-                                            ? prev.filter((i) => i !== index)
-                                            : [...prev, index]
-                                        )
-                                      }
+                                      onChange={toggleRow}
+                                      onClick={(e) => e.stopPropagation()}
                                       className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-[var(--border-strong)] bg-[var(--surface)] accent-emerald-500"
                                     />
                                   )}
@@ -1331,11 +1375,11 @@ export default function Home() {
                                     {uploadedFile.name}
                                   </span>
                                 </div>
-                                <div className="flex shrink-0 items-center gap-2">
+                                <div className="flex shrink-0 items-center gap-1.5">
                                   <span className={`text-[11px] font-medium ${result?.status === "completed" ? "text-[var(--accent-text)]" : result?.status === "failed" ? "text-[var(--danger-text)]" : result?.status === "duplicate" ? "text-[var(--warn-text)]" : "text-[var(--text-muted)]"}`}>
                                     {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : result?.status === "duplicate" ? "Duplicate skipped" : "Queued"}
                                   </span>
-                                  {canRemove && (
+                                  {!activeSelect && canRemove && (
                                     <button
                                       type="button"
                                       aria-label={`Remove ${uploadedFile.name}`}
@@ -1343,13 +1387,8 @@ export default function Home() {
                                       onClick={() => {
                                         setBatchFiles((prev) => prev.filter((_, i) => i !== index));
                                         setBatchResults((prev) => prev.filter((item) => item.name !== uploadedFile.name));
-                                        setSelectedBatchIndices((prev) =>
-                                          prev
-                                            .filter((i) => i !== index)
-                                            .map((i) => (i > index ? i - 1 : i))
-                                        );
                                       }}
-                                      className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-rose-500/15 hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                                      className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-[var(--danger-text)]"
                                     >
                                       <X className="h-3.5 w-3.5" strokeWidth={1.75} />
                                     </button>
@@ -1796,9 +1835,32 @@ export default function Home() {
                       Invoice history
                     </h2>
                   </div>
-                  <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-                    {filteredInvoiceHistory.length}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    {filteredInvoiceHistory.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isHistorySelectMode) {
+                            setIsHistorySelectMode(false);
+                            setSelectedHistoryIds([]);
+                          } else {
+                            setSelectedHistoryIds([]);
+                            setIsHistorySelectMode(true);
+                          }
+                        }}
+                        className={`text-xs font-medium transition-colors ${
+                          isHistorySelectMode
+                            ? "text-[var(--accent-text)] hover:text-emerald-300"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {isHistorySelectMode ? "Done" : "Select"}
+                      </button>
+                    )}
+                    <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                      {filteredInvoiceHistory.length}
+                    </span>
+                  </div>
                 </div>
 
                 <label className="mt-3 block">
@@ -1836,28 +1898,24 @@ export default function Home() {
                   </button>
                 )}
 
-                {filteredInvoiceHistory.length > 0 && (
-                  <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
-                      <input
-                        type="checkbox"
-                        checked={allVisibleHistorySelected}
-                        onChange={toggleSelectAllHistory}
-                        className="h-3.5 w-3.5 rounded border-[var(--border-strong)] bg-[var(--surface-input)] accent-emerald-500"
-                      />
-                      <span>Select all</span>
-                    </label>
-                    {selectedHistoryIds.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={isDeletingHistory}
-                        onClick={() => requestDeleteHistory(selectedHistoryIds)}
-                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-[var(--danger-text)] transition-colors hover:bg-rose-500/15 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3 w-3" strokeWidth={1.75} />
-                        <span>Delete ({selectedHistoryIds.length})</span>
-                      </button>
-                    )}
+                {isHistorySelectMode && filteredInvoiceHistory.length > 0 && (
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={toggleSelectAllHistory}
+                      className="font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+                    >
+                      {allVisibleHistorySelected ? "Deselect all" : "Select all"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedHistoryIds.length === 0 || isDeletingHistory}
+                      onClick={() => requestDeleteHistory(selectedHistoryIds)}
+                      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-[var(--danger-text)] transition-colors hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                      <span>Delete ({selectedHistoryIds.length})</span>
+                    </button>
                   </div>
                 )}
 
@@ -1889,23 +1947,35 @@ export default function Home() {
                       return (
                         <div
                           key={invoice.id}
-                          className={`group flex items-start gap-2.5 border-l-2 px-3 py-3 transition-colors ${
-                            isSelected
-                              ? "border-l-[var(--accent)] bg-[var(--surface-raised)]"
-                              : "border-l-transparent hover:bg-white/[0.03]"
+                          onClick={isHistorySelectMode ? () => toggleHistorySelection(invoice.id) : undefined}
+                          className={`group flex items-start gap-2.5 border-l-2 px-4 py-3 transition-colors ${
+                            isHistorySelectMode ? "cursor-pointer" : ""
+                          } ${
+                            isHistorySelectMode && isChecked
+                              ? "border-l-[var(--accent)] bg-[var(--accent-soft)]"
+                              : isSelected && !isHistorySelectMode
+                                ? "border-l-[var(--accent)] bg-[var(--surface-raised)]"
+                                : "border-l-transparent hover:bg-white/[0.03]"
                           }`}
                         >
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${vendorLabel}`}
-                            checked={isChecked}
-                            onChange={() => toggleHistorySelection(invoice.id)}
-                            className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-[var(--border-strong)] bg-[var(--surface-input)] accent-emerald-500"
-                          />
+                          {isHistorySelectMode && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${vendorLabel}`}
+                              checked={isChecked}
+                              onChange={() => toggleHistorySelection(invoice.id)}
+                              onClick={(e) => e.stopPropagation()}
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-[var(--border-strong)] bg-[var(--surface-input)] accent-emerald-500"
+                            />
+                          )}
                           <button
                             type="button"
-                            onClick={() => handleLoadInvoice(invoice)}
-                            className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded"
+                            onClick={() =>
+                              isHistorySelectMode
+                                ? toggleHistorySelection(invoice.id)
+                                : handleLoadInvoice(invoice)
+                            }
+                            className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <p className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
@@ -1927,16 +1997,18 @@ export default function Home() {
                               </span>
                             </div>
                           </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete ${vendorLabel}`}
-                            title="Delete invoice"
-                            disabled={isDeletingHistory}
-                            onClick={() => requestDeleteHistory([invoice.id])}
-                            className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-60 transition-colors hover:bg-rose-500/15 hover:text-[var(--danger-text)] hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:opacity-30"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-                          </button>
+                          {!isHistorySelectMode && (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${vendorLabel}`}
+                              title="Delete invoice"
+                              disabled={isDeletingHistory}
+                              onClick={() => requestDeleteHistory([invoice.id])}
+                              className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                            </button>
+                          )}
                         </div>
                       );
                     })}
