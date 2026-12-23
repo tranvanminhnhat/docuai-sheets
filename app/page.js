@@ -488,6 +488,8 @@ export default function Home() {
     if (batchFiles.length === 0 || isBatchProcessing) return;
 
     setIsBatchProcessing(true);
+    setIsBatchSelectMode(false);
+    setSelectedBatchIndices([]);
     setExtractError(null);
     setSyncError(null);
     setSyncSuccess(false);
@@ -1209,7 +1211,15 @@ export default function Home() {
                     <div>
                       <p className="text-sm font-medium text-[var(--text-primary)]">{batchFiles.length} invoices queued</p>
                       <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                        {batchProgress.completed} completed · {batchProgress.failed} failed
+                        {(() => {
+                          const duplicateCount = batchResults.filter((r) => r.status === "duplicate").length;
+                          const parts = [
+                            `${batchProgress.completed} completed`,
+                            duplicateCount > 0 ? `${duplicateCount} skipped` : null,
+                            `${batchProgress.failed} failed`,
+                          ].filter(Boolean);
+                          return parts.join(" · ");
+                        })()}
                       </p>
                     </div>
                     <button
@@ -1239,7 +1249,16 @@ export default function Home() {
                     <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-raised)]">
                       <div
                         className="h-full bg-[var(--accent)] transition-opacity"
-                        style={{ width: `${((batchProgress.completed + batchProgress.failed) / batchProgress.total) * 100}%` }}
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            ((batchProgress.completed +
+                              batchProgress.failed +
+                              batchResults.filter((r) => r.status === "duplicate").length) /
+                              batchProgress.total) *
+                              100
+                          )}%`,
+                        }}
                       />
                     </div>
                   )}
