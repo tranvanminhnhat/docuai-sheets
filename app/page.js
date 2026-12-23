@@ -1734,7 +1734,7 @@ export default function Home() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-full rounded bg-transparent px-1 text-[var(--text-primary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                                    className="w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[var(--text-primary)] outline-none transition-colors hover:border-white/10 hover:bg-white/[0.03] focus:border-emerald-500/40 focus:bg-white/[0.04]"
                                   />
                                 </td>
                                 <td className="px-2 py-2.5 text-center">
@@ -1748,7 +1748,7 @@ export default function Home() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-12 rounded bg-transparent text-center font-mono tabular-nums text-[var(--text-secondary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                                    className="w-14 rounded-md border border-transparent bg-transparent px-2 py-1 text-center font-mono tabular-nums text-[var(--text-secondary)] outline-none transition-colors hover:border-white/10 hover:bg-white/[0.03] focus:border-emerald-500/40 focus:bg-white/[0.04] focus:text-[var(--text-primary)]"
                                   />
                                 </td>
                                 <td className="px-2 py-2.5 text-right">
@@ -1763,7 +1763,7 @@ export default function Home() {
                                         e.target.value
                                       )
                                     }
-                                    className="w-20 rounded bg-transparent text-right font-mono tabular-nums text-[var(--text-secondary)] outline-none focus:ring-1 focus:ring-[var(--accent)]"
+                                    className="w-20 rounded-md border border-transparent bg-transparent px-2 py-1 text-right font-mono tabular-nums text-[var(--text-secondary)] outline-none transition-colors hover:border-white/10 hover:bg-white/[0.03] focus:border-emerald-500/40 focus:bg-white/[0.04] focus:text-[var(--text-primary)]"
                                   />
                                 </td>
                                 <td className="px-2 py-2.5 text-right font-mono font-medium tabular-nums text-[var(--text-primary)]">
@@ -1803,7 +1803,7 @@ export default function Home() {
                             step="0.01"
                             value={extractedData.tax ?? 0}
                             onChange={(e) => handleTaxChange(e.target.value)}
-                            className="w-20 rounded border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none focus:border-[var(--accent)] focus:ring-1 focus:ring-[var(--accent)]"
+                            className="w-20 rounded-md border border-white/10 bg-white/[0.02] px-2.5 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none transition-colors hover:border-white/20 focus:border-emerald-500/40 focus:bg-white/[0.04]"
                           />
                         </label>
                       </div>
