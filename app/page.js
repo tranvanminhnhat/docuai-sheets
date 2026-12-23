@@ -19,6 +19,7 @@ import {
   ArrowRight,
   User,
   X,
+  Check,
 } from "lucide-react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -1407,14 +1408,18 @@ export default function Home() {
                               >
                                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                                   {activeSelect && canRemove && (
-                                    <input
-                                      type="checkbox"
+                                    <span
+                                      role="checkbox"
+                                      aria-checked={isChecked}
                                       aria-label={`Select ${uploadedFile.name}`}
-                                      checked={isChecked}
-                                      onChange={toggleRow}
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-[var(--border-strong)] bg-[var(--surface)] accent-emerald-500"
-                                    />
+                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                                        isChecked
+                                          ? "border-emerald-400 bg-emerald-500 text-[#0c0d0e]"
+                                          : "border-white/25 bg-white/[0.04] group-hover:border-white/45"
+                                      }`}
+                                    >
+                                      {isChecked && <Check className="h-3 w-3" strokeWidth={3} />}
+                                    </span>
                                   )}
                                   <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-secondary)]" title={uploadedFile.name}>
                                     {uploadedFile.name}
@@ -2025,7 +2030,7 @@ export default function Home() {
                         <div
                           key={invoice.id}
                           onClick={isHistorySelectMode ? () => toggleHistorySelection(invoice.id) : undefined}
-                          className={`group flex items-start gap-2.5 border-l-2 px-4 py-3 transition-colors ${
+                          className={`group flex items-center gap-3 border-l-2 px-4 py-3 transition-colors ${
                             isHistorySelectMode ? "cursor-pointer" : ""
                           } ${
                             isHistorySelectMode && isChecked
@@ -2036,22 +2041,29 @@ export default function Home() {
                           }`}
                         >
                           {isHistorySelectMode && (
-                            <input
-                              type="checkbox"
+                            <span
+                              role="checkbox"
+                              aria-checked={isChecked}
                               aria-label={`Select ${vendorLabel}`}
-                              checked={isChecked}
-                              onChange={() => toggleHistorySelection(invoice.id)}
-                              onClick={(e) => e.stopPropagation()}
-                              className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-[var(--border-strong)] bg-[var(--surface-input)] accent-emerald-500"
-                            />
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors ${
+                                isChecked
+                                  ? "border-emerald-400 bg-emerald-500 text-[#0c0d0e]"
+                                  : "border-white/25 bg-white/[0.04] group-hover:border-white/45"
+                              }`}
+                            >
+                              {isChecked && <Check className="h-3 w-3" strokeWidth={3} />}
+                            </span>
                           )}
                           <button
                             type="button"
-                            onClick={() =>
-                              isHistorySelectMode
-                                ? toggleHistorySelection(invoice.id)
-                                : handleLoadInvoice(invoice)
-                            }
+                            onClick={(e) => {
+                              if (isHistorySelectMode) {
+                                e.stopPropagation();
+                                toggleHistorySelection(invoice.id);
+                              } else {
+                                handleLoadInvoice(invoice);
+                              }
+                            }}
                             className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -2081,7 +2093,7 @@ export default function Home() {
                               title="Delete invoice"
                               disabled={isDeletingHistory}
                               onClick={() => requestDeleteHistory([invoice.id])}
-                              className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--text-muted)] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:opacity-30"
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-rose-500/15 hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] disabled:opacity-30"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
                             </button>
