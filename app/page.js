@@ -1361,7 +1361,7 @@ export default function Home() {
                                     setIsBatchSelectMode(false);
                                     setSelectedBatchIndices([]);
                                   }}
-                                  className="rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20"
+                                  className="text-xs font-medium text-[var(--accent-text)] transition-colors hover:text-emerald-300"
                                 >
                                   Done
                                 </button>
@@ -1374,7 +1374,7 @@ export default function Home() {
                                     setSelectedBatchIndices([]);
                                     setIsBatchSelectMode(true);
                                   }}
-                                  className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-input)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+                                  className="text-xs font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
                                 >
                                   Select
                                 </button>
@@ -1914,10 +1914,10 @@ export default function Home() {
                           setIsHistorySelectMode(true);
                         }
                       }}
-                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      className={`text-xs font-medium transition-colors ${
                         isHistorySelectMode
-                          ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:bg-emerald-500/20"
-                          : "border-[var(--border-strong)] bg-[var(--surface-input)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+                          ? "text-[var(--accent-text)] hover:text-emerald-300"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       {isHistorySelectMode ? "Done" : "Select"}
