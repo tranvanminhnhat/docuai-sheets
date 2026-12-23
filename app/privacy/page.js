@@ -31,7 +31,7 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-base font-medium text-[var(--text-primary)]">1. Data we process</h2>
             <p className="mt-2">
-              When you upload an invoice or receipt, DocuAI sends the document to the Gemini API solely to extract structured fields (vendor, invoice number, dates, line items, tax, and totals). Original image and PDF files are not stored permanently in DocuAI. We store only extracted JSON data, a SHA-256 duplicate-detection hash, and export status under your account.
+              When you upload an invoice or receipt, DocuAI sends the document to the Gemini API to extract structured fields (vendor, invoice number, dates, line items, tax, and totals). To let you cross-check extracted figures against the original document in your history, uploaded image and PDF files are stored in a private, account-isolated Supabase Storage bucket accessible only to your signed-in account via short-lived signed URLs.
             </p>
           </section>
 

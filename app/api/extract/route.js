@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
@@ -219,6 +220,17 @@ const ALLOWED_MIME_TYPES = new Set([
   "application/pdf",
 ]);
 
+const INVOICE_STORAGE_BUCKET = "invoice-files";
+
+const MIME_TO_EXT = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "application/pdf": "pdf",
+};
+
 const MAX_BASE64_LENGTH = 6_000_000;
 
 export async function POST(request) {
@@ -381,18 +393,50 @@ export async function POST(request) {
       }
     }
 
+    // Upload original invoice file privately to Supabase Storage for side-by-side history verification
+    let sourceFilePath = null;
+    let signedFileUrl = null;
+    try {
+      const ext = MIME_TO_EXT[resolvedMimeType] || "jpg";
+      const candidatePath = `${user.id}/${randomUUID()}.${ext}`;
+      const fileBuffer = Buffer.from(cleanBase64, "base64");
+      const { error: uploadError } = await supabase.storage
+        .from(INVOICE_STORAGE_BUCKET)
+        .upload(candidatePath, fileBuffer, {
+          contentType: resolvedMimeType,
+          upsert: false,
+        });
+      if (uploadError) {
+        console.warn("Store original invoice file skipped:", uploadError.message);
+      } else {
+        sourceFilePath = candidatePath;
+        const { data: signedData } = await supabase.storage
+          .from(INVOICE_STORAGE_BUCKET)
+          .createSignedUrl(candidatePath, 3600);
+        signedFileUrl = signedData?.signedUrl || null;
+      }
+    } catch (storageError) {
+      console.warn("Store original invoice file error:", storageError?.message || storageError);
+    }
+
+    const insertPayload = {
+      user_id: user.id,
+      source_file_name: sourceFileName || "Document",
+      data: parsedData,
+      status: "extracted",
+      file_hash: fileHash,
+      duplicate_key: duplicateKey,
+      is_duplicate: isDuplicate,
+      duplicate_of_id: duplicateOfId,
+    };
+    if (sourceFilePath) {
+      insertPayload.source_file_path = sourceFilePath;
+      insertPayload.source_mime_type = resolvedMimeType;
+    }
+
     const { data: invoice, error: saveError } = await supabase
       .from("invoices")
-      .insert({
-        user_id: user.id,
-        source_file_name: sourceFileName || "Document",
-        data: parsedData,
-        status: "extracted",
-        file_hash: fileHash,
-        duplicate_key: duplicateKey,
-        is_duplicate: isDuplicate,
-        duplicate_of_id: duplicateOfId,
-      })
+      .insert(insertPayload)
       .select("id")
       .single();
 
@@ -420,6 +464,8 @@ export async function POST(request) {
       success: true,
       data: parsedData,
       invoiceId: invoice.id,
+      signedFileUrl,
+      sourceMimeType: sourceFilePath ? resolvedMimeType : null,
       isDuplicate,
       duplicateOfId,
       duplicateReason: isDuplicate ? "matching_invoice_fields" : null,

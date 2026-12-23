@@ -718,13 +718,13 @@ export default function Home() {
     setFile({
       name: invoice.source_file_name,
       size: 0,
-      type: "",
+      type: invoice.source_mime_type || "",
       status: invoice.status,
       createdAt: invoice.created_at,
     });
-    setFilePreview(null);
+    setFilePreview(invoice.signedFileUrl || null);
     setBase64Data(null);
-    setMimeType(null);
+    setMimeType(invoice.source_mime_type || null);
     setExtractError(null);
     clearSyncStatus();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1069,11 +1069,23 @@ export default function Home() {
                     <span className="min-w-0 truncate font-medium text-[var(--text-secondary)]">
                       {file?.name || "Document"}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                      {file?.size
-                        ? `${(file.size / 1024).toFixed(1)} KB`
-                        : "Ready"}
-                    </span>
+                    {!base64Data && filePreview ? (
+                      <a
+                        href={filePreview}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 font-medium text-[var(--accent-text)] hover:underline underline-offset-4"
+                      >
+                        <span>Open full</span>
+                        <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                      </a>
+                    ) : (
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                        {file?.size
+                          ? `${(file.size / 1024).toFixed(1)} KB`
+                          : "Ready"}
+                      </span>
+                    )}
                   </div>
 
                   {base64Data ? (
@@ -1096,9 +1108,22 @@ export default function Home() {
                       )}
                     </button>
                   ) : (
-                    <p className="rounded-lg border border-[var(--border)] bg-[var(--surface-input)] p-3 text-center text-xs text-[var(--text-muted)]">
-                      Upload a new invoice to extract again
-                    </p>
+                    <dl className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <dt className="text-[var(--text-muted)]">Status</dt>
+                        <dd className={`font-medium ${file?.status === "exported" ? "text-[var(--accent-text)]" : "text-[var(--warn-text)]"}`}>
+                          {file?.status === "exported" ? "Exported" : "Saved"}
+                        </dd>
+                      </div>
+                      {file?.createdAt && (
+                        <div className="flex items-center gap-2">
+                          <dt className="text-[var(--text-muted)]">Saved</dt>
+                          <dd className="font-mono tabular-nums text-[var(--text-secondary)]">
+                            {new Date(file.createdAt).toLocaleDateString()}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
                   )}
                 </div>
               ) : batchFiles.length > 0 ? (
@@ -1197,7 +1222,7 @@ export default function Home() {
                           {file?.name || "Saved invoice"}
                         </p>
                         <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                          Loaded from history (original file not stored)
+                          Original file not stored for older records
                         </p>
                       </div>
                     </div>
