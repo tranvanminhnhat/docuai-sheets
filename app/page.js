@@ -108,6 +108,8 @@ export default function Home() {
 
   // Settings modal & Google Sheets connection
   const [showSettings, setShowSettings] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const accountMenuRef = useRef(null);
   const [accountEmail, setAccountEmail] = useState("");
   const [sheetViewUrl, setSheetViewUrl] = useState("");
   const [isGoogleConnected, setIsGoogleConnected] = useState(false);
@@ -184,6 +186,24 @@ export default function Home() {
 
     loadAccountData();
   }, []);
+
+  useEffect(() => {
+    if (!showAccountMenu) return undefined;
+    const handlePointerDown = (event) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target)) {
+        setShowAccountMenu(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setShowAccountMenu(false);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showAccountMenu]);
 
   const refreshBilling = async () => {
     try {
@@ -798,15 +818,6 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2">
-            {accountEmail && (
-              <span
-                title={accountEmail}
-                className="hidden max-w-[200px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] md:inline-flex"
-              >
-                <User className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
-                <span className="truncate">{accountEmail}</span>
-              </span>
-            )}
             {billing && (
               <button
                 type="button"
@@ -840,15 +851,86 @@ export default function Home() {
               <Settings className="h-3.5 w-3.5" strokeWidth={1.5} />
               <span className="hidden sm:inline">Integration Setup</span>
             </button>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              aria-label="Sign out"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-transparent px-3 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            >
-              <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
+
+            <div className="relative" ref={accountMenuRef}>
+              <button
+                type="button"
+                onClick={() => setShowAccountMenu((open) => !open)}
+                aria-label="Account menu"
+                aria-expanded={showAccountMenu}
+                aria-haspopup="menu"
+                title={accountEmail || "Account"}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-full border text-xs font-semibold uppercase transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  showAccountMenu
+                    ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                    : "border-[var(--border-strong)] bg-[var(--surface)] text-[var(--text-primary)] hover:border-[var(--accent-border)] hover:bg-[var(--surface-raised)]"
+                }`}
+              >
+                {accountEmail ? accountEmail.charAt(0) : <User className="h-4 w-4 text-[var(--text-secondary)]" strokeWidth={1.75} />}
+              </button>
+
+              {showAccountMenu && (
+                <div
+                  role="menu"
+                  aria-label="Account options"
+                  className="absolute right-0 top-11 z-50 w-64 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--surface)] shadow-2xl shadow-black/60"
+                >
+                  <div className="border-b border-[var(--border)] px-3.5 py-3">
+                    <p className="text-[11px] font-medium text-[var(--text-muted)]">Signed in as</p>
+                    <p className="mt-0.5 truncate text-xs font-medium text-[var(--text-primary)]">
+                      {accountEmail || "Active account"}
+                    </p>
+                  </div>
+
+                  <div className="p-1.5">
+                    {billing && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowAccountMenu(false);
+                          openUpgradeModal();
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)]"
+                      >
+                        <span>{billing.planName} plan</span>
+                        <span className="font-mono tabular-nums text-[var(--text-muted)]">
+                          {billing.used}/{billing.limit}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        setShowSettings(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)]"
+                    >
+                      <Settings className="h-3.5 w-3.5 text-[var(--text-muted)]" strokeWidth={1.5} />
+                      <span>Integration Setup</span>
+                    </button>
+                  </div>
+
+                  <div className="border-t border-[var(--border)] p-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowAccountMenu(false);
+                        handleSignOut();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--danger-text)] transition-colors hover:bg-rose-500/10"
+                    >
+                      <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </header>
