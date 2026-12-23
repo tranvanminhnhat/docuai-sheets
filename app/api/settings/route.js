@@ -24,6 +24,7 @@ export async function GET(request) {
     if (error) throw error;
     return NextResponse.json({
       settings: {
+        email: user.email || "",
         connected: Boolean(data?.google_spreadsheet_id && data?.google_refresh_token_encrypted),
         spreadsheetId: data?.google_spreadsheet_id || null,
         sheetViewUrl: data?.google_spreadsheet_id

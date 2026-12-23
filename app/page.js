@@ -17,6 +17,7 @@ import {
   History,
   Search,
   ArrowRight,
+  User,
 } from "lucide-react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -107,6 +108,7 @@ export default function Home() {
 
   // Settings modal & Google Sheets connection
   const [showSettings, setShowSettings] = useState(false);
+  const [accountEmail, setAccountEmail] = useState("");
   const [sheetViewUrl, setSheetViewUrl] = useState("");
   const [isGoogleConnected, setIsGoogleConnected] = useState(false);
   const [connectionNotice, setConnectionNotice] = useState("");
@@ -166,6 +168,7 @@ export default function Home() {
         if (!settingsResponse.ok) throw new Error(settingsJson.error || "Could not load account settings.");
         if (!invoicesResponse.ok) throw new Error(invoicesJson.error || "Could not load invoice history.");
 
+        setAccountEmail(settingsJson.settings.email || "");
         setSheetViewUrl(settingsJson.settings.sheetViewUrl || "");
         setIsGoogleConnected(Boolean(settingsJson.settings.connected));
         setInvoiceHistory(invoicesJson.invoices || []);
@@ -242,7 +245,9 @@ export default function Home() {
   const handleSignOut = () => {
     setConfirmDialog({
       title: "Sign out of DocuAI?",
-      message: "Any unsaved edits on the current screen will be cleared.",
+      message: accountEmail
+        ? `Signed in as ${accountEmail}. Any unsaved edits on the current screen will be cleared.`
+        : "Any unsaved edits on the current screen will be cleared.",
       confirmLabel: "Sign out",
       tone: "danger",
       onConfirm: performSignOut,
@@ -793,6 +798,15 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-2">
+            {accountEmail && (
+              <span
+                title={accountEmail}
+                className="hidden max-w-[200px] items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] md:inline-flex"
+              >
+                <User className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.5} />
+                <span className="truncate">{accountEmail}</span>
+              </span>
+            )}
             {billing && (
               <button
                 type="button"
@@ -1599,6 +1613,12 @@ export default function Home() {
             </div>
 
             <div className="flex flex-col gap-4 text-sm text-[var(--text-secondary)]">
+              {accountEmail && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2 text-xs">
+                  <span className="text-[var(--text-muted)]">Signed in as</span>
+                  <span className="truncate font-medium text-[var(--text-primary)]">{accountEmail}</span>
+                </div>
+              )}
               {connectionNotice && (
                 <p role="status" className={`rounded-lg border p-3 text-xs leading-5 ${connectionNotice.startsWith("Google Sheets is connected") ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)]" : "border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]"}`}>
                   {connectionNotice}
