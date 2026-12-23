@@ -18,6 +18,7 @@ import {
   Search,
   ArrowRight,
   User,
+  X,
 } from "lucide-react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -1168,12 +1169,31 @@ export default function Home() {
                   <div className="max-h-[320px] flex-1 space-y-1.5 overflow-y-auto pr-1">
                     {batchFiles.slice(0, 100).map((uploadedFile, index) => {
                       const result = batchResults.find((item) => item.name === uploadedFile.name);
+                      const canRemove = !isBatchProcessing && result?.status !== "completed";
                       return (
                         <div key={`${uploadedFile.name}-${index}`} className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2">
-                          <span className="min-w-0 truncate text-xs text-[var(--text-secondary)]">{uploadedFile.name}</span>
-                          <span className={`shrink-0 text-[11px] font-medium ${result?.status === "completed" ? "text-[var(--accent-text)]" : result?.status === "failed" ? "text-[var(--danger-text)]" : result?.status === "duplicate" ? "text-[var(--warn-text)]" : "text-[var(--text-muted)]"}`}>
-                            {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : result?.status === "duplicate" ? "Duplicate skipped" : "Queued"}
+                          <span className="min-w-0 flex-1 truncate text-xs text-[var(--text-secondary)]" title={uploadedFile.name}>
+                            {uploadedFile.name}
                           </span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className={`text-[11px] font-medium ${result?.status === "completed" ? "text-[var(--accent-text)]" : result?.status === "failed" ? "text-[var(--danger-text)]" : result?.status === "duplicate" ? "text-[var(--warn-text)]" : "text-[var(--text-muted)]"}`}>
+                              {result?.status === "completed" ? "Completed" : result?.status === "failed" ? "Failed" : result?.status === "duplicate" ? "Duplicate skipped" : "Queued"}
+                            </span>
+                            {canRemove && (
+                              <button
+                                type="button"
+                                aria-label={`Remove ${uploadedFile.name}`}
+                                title="Remove file"
+                                onClick={() => {
+                                  setBatchFiles((prev) => prev.filter((_, i) => i !== index));
+                                  setBatchResults((prev) => prev.filter((item) => item.name !== uploadedFile.name));
+                                }}
+                                className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--text-muted)] transition-colors hover:bg-rose-500/15 hover:text-[var(--danger-text)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                              >
+                                <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       );
                     })}
