@@ -65,6 +65,22 @@ function isRateLimitError(message) {
   return normalized.includes("429") || normalized.includes("resource_exhausted");
 }
 
+function cleanExtractedText(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const normalized = trimmed.toLowerCase();
+  if (
+    normalized === "null" ||
+    normalized === "undefined" ||
+    normalized === "none" ||
+    normalized === "n/a"
+  ) {
+    return "";
+  }
+  return trimmed;
+}
+
 async function generateInvoiceData(ai, cleanBase64, mimeType) {
   let lastError = null;
   const defaultModels = getGeminiModels();
@@ -154,6 +170,11 @@ async function generateInvoiceData(ai, cleanBase64, mimeType) {
         }
 
         const parsedData = JSON.parse(rawText);
+        parsedData.vendorName = cleanExtractedText(parsedData.vendorName);
+        parsedData.invoiceNumber = cleanExtractedText(parsedData.invoiceNumber);
+        parsedData.invoiceDate = cleanExtractedText(parsedData.invoiceDate);
+        parsedData.currency = cleanExtractedText(parsedData.currency) || "USD";
+        parsedData.paymentMethod = cleanExtractedText(parsedData.paymentMethod);
         lastWorkingModelCache = { model, updatedAt: Date.now() };
         console.info(`[Gemini] model=${model} elapsedMs=${Date.now() - startedAt} status=succeeded`);
         return parsedData;

@@ -30,6 +30,22 @@ import {
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
+function cleanMetadataValue(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const normalized = trimmed.toLowerCase();
+  if (
+    normalized === "null" ||
+    normalized === "undefined" ||
+    normalized === "none" ||
+    normalized === "n/a"
+  ) {
+    return "";
+  }
+  return trimmed;
+}
+
 function isValidHttpUrl(value) {
   if (typeof value !== "string" || !value.trim()) return false;
   try {
@@ -1366,12 +1382,12 @@ export default function Home() {
                         </label>
                         <input
                           type="text"
-                          value={extractedData.paymentMethod ?? ""}
-                          placeholder="Credit Card"
+                          value={cleanMetadataValue(extractedData.paymentMethod)}
+                          placeholder="Not specified"
                           onChange={(e) =>
                             handleUpdateMetadata("paymentMethod", e.target.value)
                           }
-                          className="w-full rounded bg-transparent text-sm font-medium text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:ring-1 focus:ring-[var(--accent)]"
+                          className="w-full rounded bg-transparent text-sm font-medium text-[var(--text-primary)] outline-none placeholder:font-normal placeholder:text-[var(--text-muted)] focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
                     </div>
