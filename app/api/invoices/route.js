@@ -58,3 +58,70 @@ export async function GET(request) {
     );
   }
 }
+
+export async function DELETE(request) {
+  try {
+    const { configured, user, supabase } = await getAuthenticatedUser();
+    if (!configured) {
+      return NextResponse.json({ error: "Authentication is not configured." }, { status: 503 });
+    }
+    if (!user) {
+      return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const rawIds = Array.isArray(body?.ids)
+      ? body.ids
+      : typeof body?.id === "string"
+        ? [body.id]
+        : [];
+    const uniqueIds = [...new Set(rawIds.filter((id) => typeof id === "string" && id.trim()))].slice(0, 500);
+
+    if (uniqueIds.length === 0) {
+      return NextResponse.json({ error: "Please select at least one invoice to delete." }, { status: 400 });
+    }
+
+    const { data: rowsToDelete, error: fetchError } = await supabase
+      .from("invoices")
+      .select("id, source_file_path")
+      .eq("user_id", user.id)
+      .in("id", uniqueIds);
+
+    if (fetchError) throw fetchError;
+    if (!rowsToDelete || rowsToDelete.length === 0) {
+      return NextResponse.json({ error: "No matching invoices found." }, { status: 404 });
+    }
+
+    const targetIds = rowsToDelete.map((row) => row.id);
+    const { error: deleteError } = await supabase
+      .from("invoices")
+      .delete()
+      .eq("user_id", user.id)
+      .in("id", targetIds);
+
+    if (deleteError) throw deleteError;
+
+    // Best-effort cleanup of stored original invoice files from private bucket
+    const storagePaths = rowsToDelete.map((row) => row.source_file_path).filter(Boolean);
+    if (storagePaths.length > 0) {
+      const { error: storageError } = await supabase.storage
+        .from(INVOICE_STORAGE_BUCKET)
+        .remove(storagePaths);
+      if (storageError) {
+        console.warn("Delete invoice storage files warning:", storageError.message);
+      }
+    }
+
+    return NextResponse.json({
+      success: true,
+      deletedIds: targetIds,
+      deletedCount: targetIds.length,
+    });
+  } catch (error) {
+    console.error("Delete account invoices failed:", error);
+    return NextResponse.json(
+      { error: "Could not delete selected invoices. Please try again." },
+      { status: 500 }
+    );
+  }
+}
