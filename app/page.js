@@ -320,9 +320,13 @@ export default function Home() {
 
     compressInvoiceImage(uploadedFile)
       .then((result) => {
+        const resolvedMimeType =
+          String(result).match(/^data:([^;,]+)/i)?.[1]?.trim().toLowerCase() ||
+          uploadedFile.type ||
+          "image/jpeg";
         setFilePreview(result);
         setBase64Data(result);
-        setMimeType(uploadedFile.type || "image/jpeg");
+        setMimeType(resolvedMimeType);
       })
       .catch((error) => {
         setExtractError(error.message);
