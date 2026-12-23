@@ -488,8 +488,14 @@ export default function Home() {
     setExtractError(null);
   };
 
-  const handleBatchExtract = async () => {
+  const handleBatchExtract = async (targetIndices = null) => {
     if (batchFiles.length === 0 || isBatchProcessing) return;
+
+    const targetFiles =
+      Array.isArray(targetIndices) && targetIndices.length > 0
+        ? targetIndices.map((idx) => batchFiles[idx]).filter(Boolean)
+        : batchFiles;
+    if (targetFiles.length === 0) return;
 
     setIsBatchProcessing(true);
     setIsBatchSelectMode(false);
@@ -499,8 +505,8 @@ export default function Home() {
     setSyncSuccess(false);
     setSyncMessage("");
 
-    const validFiles = batchFiles.filter((uploadedFile) => uploadedFile.size <= MAX_UPLOAD_BYTES);
-    const oversizedFiles = batchFiles.filter((uploadedFile) => uploadedFile.size > MAX_UPLOAD_BYTES);
+    const validFiles = targetFiles.filter((uploadedFile) => uploadedFile.size <= MAX_UPLOAD_BYTES);
+    const oversizedFiles = targetFiles.filter((uploadedFile) => uploadedFile.size > MAX_UPLOAD_BYTES);
     const results = oversizedFiles.map((uploadedFile) => ({
       name: uploadedFile.name,
       status: "failed",
@@ -837,8 +843,11 @@ export default function Home() {
     });
   };
 
-  const handleExportSavedInvoices = async (approvedIds = []) => {
-    const invoiceIds = savedFilteredInvoices.map((invoice) => invoice.id);
+  const handleExportSavedInvoices = async (approvedIds = [], explicitIds = null) => {
+    const invoiceIds =
+      Array.isArray(explicitIds) && explicitIds.length > 0
+        ? explicitIds
+        : savedFilteredInvoices.map((invoice) => invoice.id);
     if (invoiceIds.length === 0) return;
 
     setIsSyncing(true);
@@ -886,19 +895,32 @@ export default function Home() {
     }
   };
 
-  const requestExportSavedInvoices = () => {
+  const requestExportSavedInvoices = (explicitIds = null) => {
     if (!isGoogleConnected) {
       setShowSettings(true);
       return;
     }
-    const count = savedFilteredInvoices.length;
+    const targetIds =
+      Array.isArray(explicitIds) && explicitIds.length > 0
+        ? explicitIds
+        : savedFilteredInvoices.map((invoice) => invoice.id);
+    const count = targetIds.length;
     if (count === 0) return;
     setConfirmDialog({
       title: `Export ${count} saved invoice${count === 1 ? "" : "s"}?`,
-      message: "All unexported invoices shown in history will be appended to Google Sheets in one batch. Duplicate or already-exported rows are skipped automatically.",
+      message:
+        Array.isArray(explicitIds) && explicitIds.length > 0
+          ? "Only your selected unexported invoices will be appended to Google Sheets in one batch. Duplicates are skipped automatically."
+          : "All unexported invoices shown in history will be appended to Google Sheets in one batch. Duplicate or already-exported rows are skipped automatically.",
       confirmLabel: `Export ${count}`,
       tone: "default",
-      onConfirm: () => handleExportSavedInvoices(),
+      onConfirm: async () => {
+        await handleExportSavedInvoices([], targetIds);
+        if (Array.isArray(explicitIds) && explicitIds.length > 0) {
+          setIsHistorySelectMode(false);
+          setSelectedHistoryIds([]);
+        }
+      },
     });
   };
 
@@ -1338,7 +1360,7 @@ export default function Home() {
                                     setIsBatchSelectMode(false);
                                     setSelectedBatchIndices([]);
                                   }}
-                                  className="font-medium text-[var(--accent-text)] transition-colors hover:text-emerald-300"
+                                  className="rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20"
                                 >
                                   Done
                                 </button>
@@ -1351,7 +1373,7 @@ export default function Home() {
                                     setSelectedBatchIndices([]);
                                     setIsBatchSelectMode(true);
                                   }}
-                                  className="text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text-primary)]"
+                                  className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-input)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
                                 >
                                   Select
                                 </button>
@@ -1436,12 +1458,26 @@ export default function Home() {
 
                   <button
                     type="button"
-                    onClick={handleBatchExtract}
+                    onClick={() => {
+                      const removableSelected = isBatchSelectMode
+                        ? selectedBatchIndices.filter((idx) => {
+                            const f = batchFiles[idx];
+                            if (!f) return false;
+                            const r = batchResults.find((item) => item.name === f.name);
+                            return r?.status !== "completed";
+                          })
+                        : [];
+                      handleBatchExtract(removableSelected.length > 0 ? removableSelected : null);
+                    }}
                     disabled={isBatchProcessing}
                     className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-[var(--text-primary)] px-4 text-sm font-medium text-[#0c0d0e] transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isBatchProcessing ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" strokeWidth={1.75} />}
-                    {isBatchProcessing ? "Processing batch..." : "Extract all invoices"}
+                    {isBatchProcessing
+                      ? "Processing batch..."
+                      : isBatchSelectMode && selectedBatchIndices.length > 0
+                        ? `Extract selected (${selectedBatchIndices.length})`
+                        : "Extract all invoices"}
                   </button>
 
                   {batchResults.some((result) => result.status === "completed") && (
@@ -1857,33 +1893,31 @@ export default function Home() {
                     <h2 id="invoice-history-title" className="text-sm font-medium text-[var(--text-primary)]">
                       Invoice history
                     </h2>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    {filteredInvoiceHistory.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isHistorySelectMode) {
-                            setIsHistorySelectMode(false);
-                            setSelectedHistoryIds([]);
-                          } else {
-                            setSelectedHistoryIds([]);
-                            setIsHistorySelectMode(true);
-                          }
-                        }}
-                        className={`text-xs font-medium transition-colors ${
-                          isHistorySelectMode
-                            ? "text-[var(--accent-text)] hover:text-emerald-300"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        {isHistorySelectMode ? "Done" : "Select"}
-                      </button>
-                    )}
-                    <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
+                    <span className="rounded-md bg-[var(--surface-raised)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                       {filteredInvoiceHistory.length}
                     </span>
                   </div>
+                  {filteredInvoiceHistory.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isHistorySelectMode) {
+                          setIsHistorySelectMode(false);
+                          setSelectedHistoryIds([]);
+                        } else {
+                          setSelectedHistoryIds([]);
+                          setIsHistorySelectMode(true);
+                        }
+                      }}
+                      className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        isHistorySelectMode
+                          ? "border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:bg-emerald-500/20"
+                          : "border-[var(--border-strong)] bg-[var(--surface-input)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {isHistorySelectMode ? "Done" : "Select"}
+                    </button>
+                  )}
                 </div>
 
                 <label className="mt-3 block">
@@ -1900,26 +1934,46 @@ export default function Home() {
                   </span>
                 </label>
 
-                {savedFilteredInvoices.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={requestExportSavedInvoices}
-                    disabled={isSyncing}
-                    className="mt-3 flex min-h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isSyncing ? (
-                      <>
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                        <span>Exporting...</span>
-                      </>
-                    ) : (
-                      <>
+                {(() => {
+                  const selectedSavedIds = filteredInvoiceHistory
+                    .filter((inv) => selectedHistoryIds.includes(inv.id) && inv.status !== "exported")
+                    .map((inv) => inv.id);
+
+                  if (isHistorySelectMode) {
+                    return selectedSavedIds.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => requestExportSavedInvoices(selectedSavedIds)}
+                        disabled={isSyncing}
+                        className="mt-2.5 flex min-h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
                         <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.5} />
-                        <span>Export saved ({savedFilteredInvoices.length})</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                        <span>Export selected ({selectedSavedIds.length})</span>
+                      </button>
+                    ) : null;
+                  }
+
+                  return savedFilteredInvoices.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => requestExportSavedInvoices()}
+                      disabled={isSyncing}
+                      className="mt-3 flex min-h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isSyncing ? (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          <span>Exporting...</span>
+                        </>
+                      ) : (
+                        <>
+                          <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.5} />
+                          <span>Export saved ({savedFilteredInvoices.length})</span>
+                        </>
+                      )}
+                    </button>
+                  ) : null;
+                })()}
 
                 {isHistorySelectMode && filteredInvoiceHistory.length > 0 && (
                   <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2 text-xs">
