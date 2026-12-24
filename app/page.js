@@ -109,6 +109,10 @@ export default function Home() {
   const [extractedData, setExtractedData] = useState(null);
   const [invoiceId, setInvoiceId] = useState(null);
   const [invoiceStatus, setInvoiceStatus] = useState(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isSavingInvoice, setIsSavingInvoice] = useState(false);
+  const [saveNotice, setSaveNotice] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [isDuplicate, setIsDuplicate] = useState(false);
   const [duplicateOfId, setDuplicateOfId] = useState(null);
   const [approveDuplicate, setApproveDuplicate] = useState(false);
@@ -393,6 +397,9 @@ export default function Home() {
       setExtractedData(json.data);
       setInvoiceId(json.invoiceId);
       setInvoiceStatus("extracted");
+      setHasUnsavedChanges(false);
+      setSaveNotice("");
+      setSaveError("");
       setIsDuplicate(Boolean(json.isDuplicate));
       setDuplicateOfId(json.duplicateOfId || null);
       setApproveDuplicate(false);
@@ -415,6 +422,25 @@ export default function Home() {
     setSyncMessage("");
 
     try {
+      if (hasUnsavedChanges) {
+        const saveRes = await fetch("/api/invoices", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: invoiceId, data: extractedData }),
+        });
+        if (saveRes.ok) {
+          const saveJson = await saveRes.json();
+          setHasUnsavedChanges(false);
+          if (saveJson?.invoice?.data) {
+            setInvoiceHistory((prev) =>
+              prev.map((inv) =>
+                inv.id === invoiceId ? { ...inv, data: saveJson.invoice.data } : inv
+              )
+            );
+          }
+        }
+      }
+
       const res = await fetch("/api/sync-sheet", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -673,6 +699,9 @@ export default function Home() {
 
   const handleUpdateMetadata = (field, value) => {
     setExtractedData((prev) => (prev ? { ...prev, [field]: value } : prev));
+    setHasUnsavedChanges(true);
+    setSaveNotice("");
+    setSaveError("");
     clearSyncStatus();
   };
 
@@ -680,6 +709,9 @@ export default function Home() {
     setExtractedData((prev) =>
       prev ? recalculateInvoiceTotals({ ...prev, tax: value }) : prev
     );
+    setHasUnsavedChanges(true);
+    setSaveNotice("");
+    setSaveError("");
     clearSyncStatus();
   };
 
@@ -687,6 +719,9 @@ export default function Home() {
     setExtractedData((prev) =>
       prev ? updateInvoiceItem(prev, index, field, value) : prev
     );
+    setHasUnsavedChanges(true);
+    setSaveNotice("");
+    setSaveError("");
     clearSyncStatus();
   };
 
@@ -701,6 +736,9 @@ export default function Home() {
       tone: "danger",
       onConfirm: () => {
         setExtractedData((prev) => (prev ? deleteInvoiceItem(prev, index) : prev));
+        setHasUnsavedChanges(true);
+        setSaveNotice("");
+        setSaveError("");
         clearSyncStatus();
       },
     });
@@ -714,14 +752,58 @@ export default function Home() {
       tone: "default",
       onConfirm: () => {
         setExtractedData((prev) => (prev ? addInvoiceItem(prev) : prev));
+        setHasUnsavedChanges(true);
+        setSaveNotice("");
+        setSaveError("");
         clearSyncStatus();
       },
     });
   };
 
+  const handleSaveInvoice = async () => {
+    if (!invoiceId || !extractedData || isSavingInvoice) return;
+    setIsSavingInvoice(true);
+    setSaveNotice("");
+    setSaveError("");
+    try {
+      const response = await fetch("/api/invoices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: invoiceId, data: extractedData }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) {
+        throw new Error(json.error || "Could not save invoice changes.");
+      }
+      const updated = json.invoice;
+      if (updated?.data) {
+        setExtractedData(updated.data);
+      }
+      setInvoiceHistory((prev) =>
+        prev.map((inv) =>
+          inv.id === invoiceId
+            ? {
+                ...inv,
+                data: updated?.data || extractedData,
+              }
+            : inv
+        )
+      );
+      setHasUnsavedChanges(false);
+      setSaveNotice("Changes saved");
+    } catch (error) {
+      setSaveError(error.message || "Could not save invoice changes.");
+    } finally {
+      setIsSavingInvoice(false);
+    }
+  };
+
   const handleLoadInvoice = (invoice) => {
     setInvoiceId(invoice.id);
     setInvoiceStatus(invoice.status || null);
+    setHasUnsavedChanges(false);
+    setSaveNotice("");
+    setSaveError("");
     setIsDuplicate(Boolean(invoice.is_duplicate));
     setDuplicateOfId(invoice.duplicate_of_id || null);
     setApproveDuplicate(false);
@@ -1619,16 +1701,44 @@ export default function Home() {
                   </div>
 
                   {extractedData && (
-                    <button
-                      type="button"
-                      onClick={handleAddItem}
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-                    >
-                      <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
-                      <span>Add row</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {invoiceId && hasUnsavedChanges && (
+                        <button
+                          type="button"
+                          onClick={handleSaveInvoice}
+                          disabled={isSavingInvoice}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--accent-text)] transition-colors hover:bg-emerald-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50"
+                        >
+                          {isSavingInvoice ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" strokeWidth={2} />
+                          )}
+                          <span>{isSavingInvoice ? "Saving..." : "Save changes"}</span>
+                        </button>
+                      )}
+                      {!hasUnsavedChanges && saveNotice && (
+                        <span role="status" className="text-xs font-medium text-[var(--accent-text)]">
+                          {saveNotice}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleAddItem}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                      >
+                        <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                        <span>Add row</span>
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {saveError && (
+                  <p role="alert" className="mb-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger-text)]">
+                    {saveError}
+                  </p>
+                )}
 
                 {!extractedData ? (
                   <div className="flex flex-col items-center justify-center px-4 py-28 text-center">

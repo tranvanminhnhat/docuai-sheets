@@ -1,7 +1,25 @@
 import { NextResponse } from "next/server";
 import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { buildDuplicateKey } from "@/lib/invoice-duplicates";
+import { recalculateInvoiceTotals } from "@/lib/invoice";
 
 const INVOICE_STORAGE_BUCKET = "invoice-files";
+
+function cleanFieldText(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  const normalized = trimmed.toLowerCase();
+  if (
+    normalized === "null" ||
+    normalized === "undefined" ||
+    normalized === "none" ||
+    normalized === "n/a"
+  ) {
+    return "";
+  }
+  return trimmed;
+}
 
 export async function GET(request) {
   if (!request.headers.get("cookie")) {
@@ -121,6 +139,68 @@ export async function DELETE(request) {
     console.error("Delete account invoices failed:", error);
     return NextResponse.json(
       { error: "Could not delete selected invoices. Please try again." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(request) {
+  try {
+    const { configured, user, supabase } = await getAuthenticatedUser();
+    if (!configured) {
+      return NextResponse.json({ error: "Authentication is not configured." }, { status: 503 });
+    }
+    if (!user) {
+      return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const id = typeof body?.id === "string" ? body.id.trim() : "";
+    const rawData = body?.data;
+
+    if (!id) {
+      return NextResponse.json({ error: "Invoice ID is required." }, { status: 400 });
+    }
+    if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+      return NextResponse.json({ error: "Valid invoice data is required." }, { status: 400 });
+    }
+
+    const recalculated = recalculateInvoiceTotals(rawData);
+    const sanitizedData = {
+      ...recalculated,
+      vendorName: cleanFieldText(rawData.vendorName),
+      invoiceNumber: cleanFieldText(rawData.invoiceNumber),
+      invoiceDate: cleanFieldText(rawData.invoiceDate),
+      currency: cleanFieldText(rawData.currency) || "USD",
+      paymentMethod: cleanFieldText(rawData.paymentMethod),
+    };
+
+    const duplicateKey = buildDuplicateKey(sanitizedData);
+
+    const { data: updated, error: updateError } = await supabase
+      .from("invoices")
+      .update({
+        data: sanitizedData,
+        duplicate_key: duplicateKey,
+      })
+      .eq("id", id)
+      .eq("user_id", user.id)
+      .select("id, source_file_name, source_file_path, source_mime_type, data, status, is_duplicate, duplicate_of_id, created_at")
+      .maybeSingle();
+
+    if (updateError) throw updateError;
+    if (!updated) {
+      return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      invoice: updated,
+    });
+  } catch (error) {
+    console.error("Update account invoice failed:", error);
+    return NextResponse.json(
+      { error: "Could not save invoice changes. Please try again." },
       { status: 500 }
     );
   }
