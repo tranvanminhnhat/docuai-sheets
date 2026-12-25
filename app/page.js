@@ -20,6 +20,7 @@ import {
   User,
   X,
   Check,
+  Download,
 } from "lucide-react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import {
@@ -29,6 +30,10 @@ import {
   toFiniteNumber,
   updateInvoiceItem,
 } from "@/lib/invoice";
+import {
+  buildInvoicesCsv,
+  evaluateInvoiceReview,
+} from "@/lib/invoice-review";
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
@@ -143,6 +148,7 @@ export default function Home() {
   const [isHistorySelectMode, setIsHistorySelectMode] = useState(false);
   const [selectedHistoryIds, setSelectedHistoryIds] = useState([]);
   const [isDeletingHistory, setIsDeletingHistory] = useState(false);
+  const [showReviewOnly, setShowReviewOnly] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
   const [billing, setBilling] = useState(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
@@ -715,6 +721,26 @@ export default function Home() {
     clearSyncStatus();
   };
 
+  const handleDiscountChange = (value) => {
+    setExtractedData((prev) =>
+      prev ? recalculateInvoiceTotals({ ...prev, discount: value }) : prev
+    );
+    setHasUnsavedChanges(true);
+    setSaveNotice("");
+    setSaveError("");
+    clearSyncStatus();
+  };
+
+  const handleShippingChange = (value) => {
+    setExtractedData((prev) =>
+      prev ? recalculateInvoiceTotals({ ...prev, shipping: value }) : prev
+    );
+    setHasUnsavedChanges(true);
+    setSaveNotice("");
+    setSaveError("");
+    clearSyncStatus();
+  };
+
   const handleUpdateItem = (index, field, value) => {
     setExtractedData((prev) =>
       prev ? updateInvoiceItem(prev, index, field, value) : prev
@@ -832,7 +858,12 @@ export default function Home() {
   };
 
   const normalizedHistorySearch = historySearch.trim().toLowerCase();
-  const filteredInvoiceHistory = normalizedHistorySearch
+  const needsReviewCount = invoiceHistory.filter(
+    (invoice) => evaluateInvoiceReview(invoice.data).needsReview
+  ).length;
+  const activeReview = extractedData ? evaluateInvoiceReview(extractedData) : { needsReview: false, reasons: [] };
+
+  const baseFilteredHistory = normalizedHistorySearch
     ? invoiceHistory.filter((invoice) => {
         const searchable = [
           invoice.source_file_name,
@@ -840,6 +871,8 @@ export default function Home() {
           invoice.data?.vendorName,
           invoice.data?.invoiceNumber,
           invoice.data?.invoiceDate,
+          invoice.data?.dueDate,
+          invoice.data?.category,
           invoice.data?.currency,
           invoice.data?.totalAmount,
           invoice.data?.paymentMethod,
@@ -850,6 +883,30 @@ export default function Home() {
         return searchable.includes(normalizedHistorySearch);
       })
     : invoiceHistory;
+
+  const filteredInvoiceHistory = showReviewOnly
+    ? baseFilteredHistory.filter((invoice) => evaluateInvoiceReview(invoice.data).needsReview)
+    : baseFilteredHistory;
+
+  const handleExportCsv = () => {
+    const targetInvoices =
+      isHistorySelectMode && selectedHistoryIds.length > 0
+        ? filteredInvoiceHistory.filter((inv) => selectedHistoryIds.includes(inv.id))
+        : filteredInvoiceHistory;
+    if (targetInvoices.length === 0) return;
+
+    const csv = buildInvoicesCsv(targetInvoices);
+    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const today = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `docuai-invoices-${today}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const savedFilteredInvoices = filteredInvoiceHistory.filter(
     (invoice) => invoice.status !== "exported"
@@ -1698,6 +1755,14 @@ export default function Home() {
                         Possible Duplicate
                       </span>
                     )}
+                    {extractedData && activeReview.needsReview && (
+                      <span
+                        title={activeReview.reasons.join(" · ")}
+                        className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--warn-text)]"
+                      >
+                        Needs review
+                      </span>
+                    )}
                   </div>
 
                   {extractedData && (
@@ -1738,6 +1803,15 @@ export default function Home() {
                   <p role="alert" className="mb-3 rounded-lg border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger-text)]">
                     {saveError}
                   </p>
+                )}
+
+                {extractedData && activeReview.needsReview && (
+                  <div className="mb-3 flex items-start gap-2 rounded-lg border border-[var(--warn-border)] bg-[var(--warn-soft)] px-3 py-2 text-xs text-[var(--warn-text)]">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span>
+                      <strong>Needs review:</strong> {activeReview.reasons.join(" · ")}
+                    </span>
+                  </div>
                 )}
 
                 {!extractedData ? (
@@ -1812,6 +1886,38 @@ export default function Home() {
                           className="w-full rounded bg-transparent text-sm font-medium text-[var(--text-primary)] outline-none placeholder:font-normal placeholder:text-[var(--text-muted)] focus:ring-1 focus:ring-[var(--accent)]"
                         />
                       </div>
+                    </div>
+
+                    {/* Secondary Accounting Fields: Due date & Category */}
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2">
+                        <span className="shrink-0 text-[11px] font-medium text-[var(--text-muted)]">Due date</span>
+                        <input
+                          type="text"
+                          value={cleanMetadataValue(extractedData.dueDate)}
+                          placeholder="YYYY-MM-DD"
+                          onChange={(e) => handleUpdateMetadata("dueDate", e.target.value)}
+                          className="w-28 bg-transparent text-right font-mono text-xs tabular-nums text-[var(--text-secondary)] outline-none placeholder:text-[var(--text-muted)] focus:text-[var(--text-primary)]"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-3 py-2">
+                        <span className="shrink-0 text-[11px] font-medium text-[var(--text-muted)]">Category</span>
+                        <select
+                          value={cleanMetadataValue(extractedData.category) || "Other"}
+                          onChange={(e) => handleUpdateMetadata("category", e.target.value)}
+                          className="bg-transparent text-right text-xs font-medium text-[var(--text-secondary)] outline-none focus:text-[var(--text-primary)]"
+                        >
+                          <option value="Software" className="bg-[#131517]">Software</option>
+                          <option value="Supplies" className="bg-[#131517]">Supplies</option>
+                          <option value="Travel" className="bg-[#131517]">Travel</option>
+                          <option value="Meals" className="bg-[#131517]">Meals</option>
+                          <option value="Utilities" className="bg-[#131517]">Utilities</option>
+                          <option value="Marketing" className="bg-[#131517]">Marketing</option>
+                          <option value="Professional Services" className="bg-[#131517]">Professional Services</option>
+                          <option value="Equipment" className="bg-[#131517]">Equipment</option>
+                          <option value="Other" className="bg-[#131517]">Other</option>
+                        </select>
+                      </label>
                     </div>
 
                     {/* Line Items Table */}
@@ -1898,22 +2004,41 @@ export default function Home() {
 
                     {/* Financial Totals Row */}
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-input)] px-4 py-3 text-xs">
-                      <div className="flex flex-wrap items-center gap-5 text-[var(--text-secondary)]">
+                      <div className="flex flex-wrap items-center gap-4 text-[var(--text-secondary)]">
                         <div>
                           Subtotal{" "}
                           <span className="ml-1 font-mono font-medium tabular-nums text-[var(--text-primary)]">
-                            ${toFiniteNumber(extractedData.subtotal, 0).toFixed(2)}
+                            {toFiniteNumber(extractedData.subtotal, 0).toFixed(2)}
                           </span>
                         </div>
-                        <label className="flex items-center gap-1.5">
+                        <label className="flex items-center gap-1">
+                          <span>Discount</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={extractedData.discount ?? 0}
+                            onChange={(e) => handleDiscountChange(e.target.value)}
+                            className="w-16 rounded-md border border-white/10 bg-white/[0.02] px-2 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none transition-colors hover:border-white/20 focus:border-emerald-500/40 focus:bg-white/[0.04]"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1">
+                          <span>Shipping</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={extractedData.shipping ?? 0}
+                            onChange={(e) => handleShippingChange(e.target.value)}
+                            className="w-16 rounded-md border border-white/10 bg-white/[0.02] px-2 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none transition-colors hover:border-white/20 focus:border-emerald-500/40 focus:bg-white/[0.04]"
+                          />
+                        </label>
+                        <label className="flex items-center gap-1">
                           <span>Tax</span>
-                          <span className="font-mono text-[var(--text-muted)]">$</span>
                           <input
                             type="number"
                             step="0.01"
                             value={extractedData.tax ?? 0}
                             onChange={(e) => handleTaxChange(e.target.value)}
-                            className="w-20 rounded-md border border-white/10 bg-white/[0.02] px-2.5 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none transition-colors hover:border-white/20 focus:border-emerald-500/40 focus:bg-white/[0.04]"
+                            className="w-16 rounded-md border border-white/10 bg-white/[0.02] px-2 py-1 text-right font-mono font-medium tabular-nums text-[var(--text-primary)] outline-none transition-colors hover:border-white/20 focus:border-emerald-500/40 focus:bg-white/[0.04]"
                           />
                         </label>
                       </div>
@@ -2049,6 +2174,43 @@ export default function Home() {
                   </span>
                 </label>
 
+                {(needsReviewCount > 0 || filteredInvoiceHistory.length > 0) && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+                    {needsReviewCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowReviewOnly((prev) => !prev)}
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium transition-colors ${
+                          showReviewOnly
+                            ? "border-[var(--warn-border)] bg-[var(--warn-soft)] text-[var(--warn-text)]"
+                            : "border-[var(--border)] bg-[var(--surface-input)] text-[var(--text-muted)] hover:border-[var(--warn-border)] hover:text-[var(--warn-text)]"
+                        }`}
+                      >
+                        <AlertCircle className="h-3 w-3" strokeWidth={1.75} />
+                        <span>Needs review ({needsReviewCount})</span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+
+                    {filteredInvoiceHistory.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        title="Export CSV for Excel / QuickBooks / Xero"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-input)] px-2 py-1 font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                      >
+                        <Download className="h-3 w-3" strokeWidth={1.75} />
+                        <span>
+                          {isHistorySelectMode && selectedHistoryIds.length > 0
+                            ? `CSV (${selectedHistoryIds.length})`
+                            : "CSV"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {(() => {
                   const selectedSavedIds = filteredInvoiceHistory
                     .filter((inv) => selectedHistoryIds.includes(inv.id) && inv.status !== "exported")
@@ -2136,6 +2298,7 @@ export default function Home() {
                       const isSelected = invoiceId === invoice.id;
                       const isChecked = selectedHistoryIds.includes(invoice.id);
                       const vendorLabel = invoice.data?.vendorName || invoice.source_file_name || "Invoice";
+                      const rowReview = evaluateInvoiceReview(invoice.data);
                       return (
                         <div
                           key={invoice.id}
@@ -2177,8 +2340,14 @@ export default function Home() {
                             className="min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                           >
                             <div className="flex items-start justify-between gap-2">
-                              <p className="min-w-0 truncate text-xs font-medium text-[var(--text-primary)]">
-                                {vendorLabel}
+                              <p className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-[var(--text-primary)]">
+                                {rowReview.needsReview && (
+                                  <span
+                                    title={rowReview.reasons.join(" · ")}
+                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400"
+                                  />
+                                )}
+                                <span className="truncate">{vendorLabel}</span>
                               </p>
                               <span className={`shrink-0 text-[11px] font-medium ${invoice.status === "exported" ? "text-[var(--accent-text)]" : "text-[var(--warn-text)]"}`}>
                                 {invoice.status === "exported" ? "Exported" : "Saved"}

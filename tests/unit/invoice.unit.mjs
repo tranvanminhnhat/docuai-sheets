@@ -53,6 +53,27 @@ test.describe("lib/invoice.js — Financial Calculations & Immutability", () => 
     assert.equal(invoice.subtotal, undefined);
   });
 
+  test("recalculateInvoiceTotals preserves discount and shipping accurately", () => {
+    const withDiscount = recalculateInvoiceTotals({
+      items: [{ description: "Annual License", quantity: 1, unitPrice: 500, total: 500 }],
+      discount: 50,
+      tax: 36,
+    });
+    assert.equal(withDiscount.subtotal, 500);
+    assert.equal(withDiscount.discount, 50);
+    assert.equal(withDiscount.totalAmount, 486);
+
+    const withNegDiscount = recalculateInvoiceTotals({
+      items: [{ description: "Annual License", quantity: 1, unitPrice: 500, total: 500 }],
+      discount: -50,
+      shipping: 20,
+      tax: 36,
+    });
+    assert.equal(withNegDiscount.discount, 50);
+    assert.equal(withNegDiscount.shipping, 20);
+    assert.equal(withNegDiscount.totalAmount, 506);
+  });
+
   test("recalculateInvoiceTotals handles null, non-object, or empty/sparse items gracefully", () => {
     assert.equal(recalculateInvoiceTotals(null), null);
     assert.equal(recalculateInvoiceTotals("invalid"), "invalid");

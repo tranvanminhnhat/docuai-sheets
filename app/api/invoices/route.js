@@ -171,6 +171,8 @@ export async function PATCH(request) {
       vendorName: cleanFieldText(rawData.vendorName),
       invoiceNumber: cleanFieldText(rawData.invoiceNumber),
       invoiceDate: cleanFieldText(rawData.invoiceDate),
+      dueDate: cleanFieldText(rawData.dueDate),
+      category: cleanFieldText(rawData.category) || "Other",
       currency: cleanFieldText(rawData.currency) || "USD",
       paymentMethod: cleanFieldText(rawData.paymentMethod),
     };

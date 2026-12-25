@@ -102,7 +102,7 @@ async function generateInvoiceData(ai, cleanBase64, mimeType) {
               role: "user",
               parts: [
                 {
-                  text: "You are an expert accountant and document intelligence AI. Extract all key details from this invoice or receipt image accurately. Return strictly the structured JSON data according to the schema provided.",
+                  text: "You are an expert accountant and document intelligence AI. Extract all key details from this invoice or receipt accurately. Keep discount (as a positive number) and shipping/delivery fees in their dedicated fields rather than duplicating them as line items when shown in the totals summary. Suggest a concise expense category (Software, Supplies, Travel, Meals, Utilities, Marketing, Professional Services, Equipment, or Other). Return strictly the structured JSON data according to the schema provided.",
                 },
                 {
                   inlineData: {
@@ -131,13 +131,21 @@ async function generateInvoiceData(ai, cleanBase64, mimeType) {
                   type: Type.STRING,
                   description: "Date of invoice in YYYY-MM-DD format",
                 },
+                dueDate: {
+                  type: Type.STRING,
+                  description: "Payment due date in YYYY-MM-DD format if printed",
+                },
                 currency: {
                   type: Type.STRING,
                   description: "Currency symbol or code (e.g. USD, EUR, VND, $)",
                 },
+                category: {
+                  type: Type.STRING,
+                  description: "Expense category: Software, Supplies, Travel, Meals, Utilities, Marketing, Professional Services, Equipment, or Other",
+                },
                 items: {
                   type: Type.ARRAY,
-                  description: "List of purchased items or services",
+                  description: "List of purchased items or services (exclude summary discount/shipping/tax rows)",
                   items: {
                     type: Type.OBJECT,
                     properties: {
@@ -150,6 +158,14 @@ async function generateInvoiceData(ai, cleanBase64, mimeType) {
                   },
                 },
                 subtotal: { type: Type.NUMBER },
+                discount: {
+                  type: Type.NUMBER,
+                  description: "Discount amount subtracted from subtotal as a positive number (0 if none)",
+                },
+                shipping: {
+                  type: Type.NUMBER,
+                  description: "Shipping or delivery fee if listed separately (0 if none)",
+                },
                 tax: { type: Type.NUMBER },
                 totalAmount: {
                   type: Type.NUMBER,
@@ -174,8 +190,12 @@ async function generateInvoiceData(ai, cleanBase64, mimeType) {
         parsedData.vendorName = cleanExtractedText(parsedData.vendorName);
         parsedData.invoiceNumber = cleanExtractedText(parsedData.invoiceNumber);
         parsedData.invoiceDate = cleanExtractedText(parsedData.invoiceDate);
+        parsedData.dueDate = cleanExtractedText(parsedData.dueDate);
+        parsedData.category = cleanExtractedText(parsedData.category) || "Other";
         parsedData.currency = cleanExtractedText(parsedData.currency) || "USD";
         parsedData.paymentMethod = cleanExtractedText(parsedData.paymentMethod);
+        parsedData.discount = Math.abs(Number(parsedData.discount) || 0);
+        parsedData.shipping = Number(parsedData.shipping) || 0;
         lastWorkingModelCache = { model, updatedAt: Date.now() };
         console.info(`[Gemini] model=${model} elapsedMs=${Date.now() - startedAt} status=succeeded`);
         return parsedData;
@@ -234,6 +254,22 @@ const MIME_TO_EXT = {
 const MAX_BASE64_LENGTH = 6_000_000;
 
 export async function POST(request) {
+  let claimedSlot = false;
+  let claimSupabase = null;
+  let claimPeriodMonth = null;
+
+  const releaseClaimedSlot = async () => {
+    if (!claimedSlot || !claimSupabase || !claimPeriodMonth) return;
+    claimedSlot = false;
+    try {
+      await claimSupabase.rpc("release_monthly_usage_slot", {
+        target_period: claimPeriodMonth,
+      });
+    } catch (releaseErr) {
+      console.error("Release monthly usage slot failed:", releaseErr);
+    }
+  };
+
   try {
     const { configured, user, supabase } = await getAuthenticatedUser();
     if (!configured) {
@@ -360,6 +396,42 @@ export async function POST(request) {
       );
     }
 
+    // Atomically reserve 1 monthly quota slot BEFORE calling Gemini
+    // Prevents multi-device / concurrent batch race conditions from exceeding the plan limit.
+    let updatedUsed = usedThisMonth + 1;
+    let useLegacyIncrement = false;
+    const { data: claimedCount, error: claimError } = await supabase.rpc(
+      "claim_monthly_usage_slot",
+      { target_period: periodMonth }
+    );
+
+    if (claimError) {
+      // Fallback gracefully if migration 202612250001 has not been applied yet
+      if (claimError.code === "PGRST202" || /claim_monthly_usage_slot/i.test(claimError.message || "")) {
+        useLegacyIncrement = true;
+        console.warn("claim_monthly_usage_slot RPC missing; falling back to legacy increment.");
+      } else {
+        throw claimError;
+      }
+    } else if (claimedCount === null || claimedCount === undefined) {
+      return NextResponse.json(
+        {
+          error: `Monthly limit reached (${planConfig.monthlyLimit}/${planConfig.monthlyLimit} on ${planConfig.name}). Upgrade your plan to extract more invoices this month.`,
+          code: "quota_exceeded",
+          plan: planConfig.id,
+          used: planConfig.monthlyLimit,
+          limit: planConfig.monthlyLimit,
+          remaining: 0,
+        },
+        { status: 402 }
+      );
+    } else {
+      claimedSlot = true;
+      claimSupabase = supabase;
+      claimPeriodMonth = periodMonth;
+      updatedUsed = Number(claimedCount);
+    }
+
     const ai = new GoogleGenAI({ apiKey });
 
     const parsedData = await generateInvoiceData(
@@ -441,6 +513,7 @@ export async function POST(request) {
       .single();
 
     if (saveError) {
+      await releaseClaimedSlot();
       console.error("Save extracted invoice failed:", saveError);
       return NextResponse.json(
         { error: "Invoice was extracted but could not be saved to your account. Apply the Supabase database migration and try again." },
@@ -448,16 +521,21 @@ export async function POST(request) {
       );
     }
 
-    // Increment monthly usage atomically only after extraction & save succeed
-    let updatedUsed = usedThisMonth + 1;
-    const { data: rpcCount, error: usageError } = await supabase.rpc(
-      "increment_monthly_usage",
-      { target_period: periodMonth }
-    );
-    if (usageError) {
-      console.error("Increment monthly usage failed:", usageError);
-    } else if (typeof rpcCount === "number") {
-      updatedUsed = rpcCount;
+    // Slot was already claimed atomically before Gemini.
+    // Only use legacy increment if the atomic RPC migration hasn't been applied yet.
+    if (useLegacyIncrement) {
+      const { data: rpcCount, error: usageError } = await supabase.rpc(
+        "increment_monthly_usage",
+        { target_period: periodMonth }
+      );
+      if (usageError) {
+        console.error("Increment monthly usage failed:", usageError);
+      } else if (typeof rpcCount === "number") {
+        updatedUsed = rpcCount;
+      }
+    } else {
+      // Extraction & save succeeded — keep the claimed slot permanently
+      claimedSlot = false;
     }
 
     return NextResponse.json({
@@ -477,6 +555,7 @@ export async function POST(request) {
       },
     });
   } catch (error) {
+    await releaseClaimedSlot();
     console.error("Gemini Extraction Error:", error);
     return NextResponse.json(
       {
